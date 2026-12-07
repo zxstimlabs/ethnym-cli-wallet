@@ -1,6 +1,6 @@
 {
   "name": "ethnym-cli",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "ETHnym wallet for the terminal, built for humans and agents",
   "private": true,
   "license": "MIT",
