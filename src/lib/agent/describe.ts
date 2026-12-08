@@ -18,6 +18,7 @@ import { type Batch, decodeExecute, executeData, PLACEHOLDER_BATCH_SIGNATURE } f
 import { chainList } from '../chains'
 import { delegateAt, delegateText, PLACEHOLDER_SIGNATURE } from '../delegates'
 import { decodeMessage, quoted } from '../message'
+import { plainText } from '../plain-text'
 import { KNOWN_MULTI_SEND_CALL_ONLY, SAFE_1_5_0 } from '../safe/deployments'
 import { decodeApproval, decodeExecTransaction, decodeMultiSend, type SafeTx, safeTxHashes } from '../safe/safe-tx'
 import { decodeSafeDeployment, isStandardSetup, predictSafeAddress } from '../safe/setup'
@@ -124,9 +125,14 @@ export function describeCall(chainId: number | undefined, call: { to: Address | 
   const known = decodeKnownCall(data)
   const message = known ? undefined : decodeMessage(data)
   if (known?.kind === 'erc20') {
+    // The hint comes from whoever asks for the signature: a symbol is one short
+    // line of plain text (a line break in it could forge a "To:" line above the
+    // real one), and decimals are a token's 0 to 255, or the amount stays in units.
+    const decimals = hint?.decimals
+    const symbol = hint?.symbol === undefined ? '' : plainText(hint.symbol, 24)
     const amount =
-      hint?.decimals !== undefined
-        ? `${formatUnits(known.amount, hint.decimals)} ${hint.symbol ?? ''} (decimals as reported by the caller)`.trim()
+      decimals !== undefined && Number.isInteger(decimals) && decimals >= 0 && decimals <= 255
+        ? `${formatUnits(known.amount, decimals)} ${symbol} (decimals as reported by the caller)`.replace('  ', ' ')
         : `${known.amount} token units`
     lines.push(`Token transfer: ${amount}`, `To: ${known.to}`, `Token contract: ${to}`)
     describeExtra(known.extra, 'token contract', lines)

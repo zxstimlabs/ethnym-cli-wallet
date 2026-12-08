@@ -4,6 +4,7 @@ import tokenList from '../data/token-list.json'
 import { addLog } from './logs'
 import { type ChainName, chains } from './chains'
 import { WalletError } from './errors'
+import { plainText } from './plain-text'
 import { connect, rpc } from './network'
 import { report } from './progress'
 import { readDoc, readStore, transact, writeDoc } from './store'
@@ -99,8 +100,9 @@ export async function lookupToken(chain: ChainName, address: string, rpcUrl?: st
   return {
     chainId,
     address: contract,
-    name: name?.status === 'success' ? String(name.result) : String(symbol.result),
-    symbol: String(symbol.result),
+    // From the contract, so whoever deployed it wrote them: shown as plain text.
+    name: plainText(name?.status === 'success' ? String(name.result) : String(symbol.result), 64),
+    symbol: plainText(String(symbol.result), 24),
     decimals: Number(decimals.result),
   }
 }
@@ -144,7 +146,7 @@ export async function addCustomNft(chain: ChainName, address: string, rpcUrl?: s
   if (name?.status !== 'success' || symbol?.status !== 'success') {
     throw new WalletError('NOT_FOUND', 'Could not fetch the collection\'s name and symbol. Check the address and the chain')
   }
-  const collection: NftCollection = { chainId, address: contract, name: name.result, symbol: symbol.result, standard: 'ERC721' }
+  const collection: NftCollection = { chainId, address: contract, name: plainText(name.result, 64), symbol: plainText(symbol.result, 24), standard: 'ERC721' }
   transact(() => {
     const nfts = readDoc<NftCollection[]>('custom-nfts', [])
     if (nfts.some((c) => c.chainId === chainId && same(c.address, contract))) {

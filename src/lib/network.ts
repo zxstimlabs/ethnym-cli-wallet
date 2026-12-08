@@ -3,6 +3,7 @@ import { mainnet } from 'viem/chains'
 import { normalize } from 'viem/ens'
 import { type ChainName, chains } from './chains'
 import { WalletError } from './errors'
+import { plainText } from './plain-text'
 import { apiKeyIn, freeAllowanceFor, noteResponse } from './rpc-usage'
 import { hostOf, report } from './progress'
 import { assertOnline, rpcUrlFor } from './settings-store'
@@ -41,8 +42,9 @@ export async function rpc<T>(fn: () => Promise<T>): Promise<T> {
       })
     }
     const refused = nodeRefusal(error)
-    if (refused) throw new WalletError('RPC_ERROR', `${refused.host} says: ${refused.reason}`, { retryable: false })
-    throw new WalletError('RPC_ERROR', error.shortMessage, { retryable: true, ...refusalHint(error) })
+    // What the RPC said is shown as plain text: a hostile one could send escape sequences for the terminal.
+    if (refused) throw new WalletError('RPC_ERROR', `${refused.host} says: ${plainText(refused.reason)}`, { retryable: false })
+    throw new WalletError('RPC_ERROR', plainText(error.shortMessage, 500), { retryable: true, ...refusalHint(error) })
   }
 }
 
@@ -65,10 +67,10 @@ function refusalHint(error: BaseError): { hint?: string } {
   const allowance = url ? freeAllowanceFor(url) : undefined
   if (allowance?.refused) {
     return {
-      hint: `${allowance.host} says: ${allowance.refused}. Its free calls reset at 00:00 UTC (\`ethnym rpc usage\`); or buy credits (\`ethnym rpc login\`, then \`ethnym rpc pay\`), or use your own RPC: \`ethnym rpc add\`.`,
+      hint: `${allowance.host} says: ${plainText(allowance.refused)}. Its free calls reset at 00:00 UTC (\`ethnym rpc usage\`); or buy credits (\`ethnym rpc login\`, then \`ethnym rpc pay\`), or use your own RPC: \`ethnym rpc add\`.`,
     }
   }
-  return { hint: `${hostOf(url) || 'The RPC'} is refusing requests for now${refused.details ? `: ${refused.details}` : ''}. Try again later, or use another RPC.` }
+  return { hint: `${hostOf(url) || 'The RPC'} is refusing requests for now${refused.details ? `: ${plainText(refused.details)}` : ''}. Try again later, or use another RPC.` }
 }
 
 /**
@@ -135,7 +137,7 @@ export async function estimate<T>(fn: () => Promise<T>): Promise<T> {
     return await fn()
   } catch (error) {
     if (error instanceof BaseError && /revert|execution/i.test(error.shortMessage + (error.details ?? ''))) {
-      throw new WalletError('TX_REVERTED', `This transaction would fail: ${error.shortMessage}`)
+      throw new WalletError('TX_REVERTED', `This transaction would fail: ${plainText(error.shortMessage, 500)}`)
     }
     return rpc(() => Promise.reject(error))
   }

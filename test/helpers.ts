@@ -60,12 +60,13 @@ type RpcRequest = { id: number; method: string }
 
 /**
  * A local JSON-RPC server that answers eth_chainId and eth_getBalance. With
- * `balance`, eth_getBalance answers that instead, as a broken RPC might.
+ * `balance`, eth_getBalance answers that instead, as a broken RPC might; with
+ * `balanceError`, it refuses with that JSON-RPC error.
  */
-export function mockRpc({ chainId, wei, balance }: { chainId: number; wei: bigint; balance?: unknown }) {
+export function mockRpc({ chainId, wei, balance, balanceError }: { chainId: number; wei: bigint; balance?: unknown; balanceError?: { code: number; message: string } }) {
   const reply = ({ id, method }: RpcRequest) => {
     if (method === 'eth_chainId') return { jsonrpc: '2.0', id, result: toHex(chainId) }
-    if (method === 'eth_getBalance') return { jsonrpc: '2.0', id, result: balance ?? toHex(wei) }
+    if (method === 'eth_getBalance') return balanceError ? { jsonrpc: '2.0', id, error: balanceError } : { jsonrpc: '2.0', id, result: balance ?? toHex(wei) }
     return { jsonrpc: '2.0', id, error: { code: -32601, message: `method ${method} not mocked` } }
   }
   const server = Bun.serve({

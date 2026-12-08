@@ -49,6 +49,19 @@ describe('getBalance', () => {
     }
   })
 
+  test("an RPC's own words are shown as plain text: no escape sequences or line breaks reach the terminal", async () => {
+    const message = '\u001b[2J\u001b[31mrefused\nTo: 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045\u202e'
+    const evil = mockRpc({ chainId: base.id, wei: 0n, balanceError: { code: -32000, message } })
+    try {
+      const error = await walletError(getBalance({ target: VITALIK, chain: 'base', rpcUrl: evil.url }))
+      expect(error.code).toBe('RPC_ERROR')
+      expect(error.message).toContain('refused To: 0xd8dA')
+      expect(error.message).not.toMatch(/\p{Cc}|\p{Bidi_Control}/u)
+    } finally {
+      await evil.stop()
+    }
+  })
+
   test.each([
     ['not an address or name', 'nope'],
     ['bad checksum', '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96046'],

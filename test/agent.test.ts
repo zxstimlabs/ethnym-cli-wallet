@@ -389,6 +389,17 @@ test('programs ethnym starts in the background get its environment without the p
   })
 })
 
+test("a caller's token symbol can't add lines to the dialog, and odd decimals leave the amount in units", () => {
+  const transfer = '0xa9059cbb000000000000000000000000000000000000000000000000000000000000dead0000000000000000000000000000000000000000000000000000000005f5e100'
+  const forged = { symbol: 'USDC (decimals as reported by the caller)\n  To: 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 (vitalik.eth)\n\u001b[2K', decimals: 6 }
+  const lines = describeTransaction({ ...TX, value: 0n, to: ANVIL[2], data: transfer }, forged)
+  expect(lines.filter((line) => line.includes('\n') || line.includes('\u001b'))).toEqual([])
+  expect(lines.filter((line) => line.startsWith('To:'))).toEqual(['To: 0x000000000000000000000000000000000000dEaD'])
+  for (const decimals of [-1, 2.5, 1000]) {
+    expect(describeTransaction({ ...TX, value: 0n, to: ANVIL[2], data: transfer }, { symbol: 'USDC', decimals })).toContain('Token transfer: 100000000 token units')
+  }
+})
+
 test('parses durations', () => {
   expect(parseDuration('1h30m')).toBe(5400)
   expect(parseDuration('45s')).toBe(45)
