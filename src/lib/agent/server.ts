@@ -75,14 +75,47 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
     if (keys.size === 0 && !replacing) stop()
   }
 
+  /** Locks a key whose time is up. */
+  const expire = (held: HeldKey) => {
+    void logLock(held, 'The unlock expired: locked')
+    forget(held.address)
+  }
+
+  /**
+   * The key for an address, unless its time is up by the clock: then it's
+   * locked now, whatever the timer. Every signature goes through this.
+   */
+  const live = (address: string): HeldKey | undefined => {
+    const held = keys.get(address.toLowerCase())
+    if (held?.expiresAt != null && Date.now() >= held.expiresAt) {
+      expire(held)
+      return undefined
+    }
+    return held
+  }
+
+  /**
+   * Locks a key when its time is up, looking at the clock at least once a
+   * minute: a timer alone runs late after the computer sleeps, and Bun can't
+   * set one past about 24.8 days (it fires at once instead).
+   */
+  const watchExpiry = (held: HeldKey) => {
+    if (held.expiresAt === null) return
+    const left = held.expiresAt - Date.now()
+    if (left <= 0) return expire(held)
+    held.timer = setTimeout(() => watchExpiry(held), Math.min(left, 60_000))
+  }
+
   async function handle(request: AgentRequest): Promise<AgentResponse> {
     switch (request.type) {
-      case 'status':
-        return { ok: true, pid: process.pid, keys: [...keys.values()].map((k) => ({ address: k.address, label: k.label, expiresAt: k.expiresAt, confirm: k.confirm })) }
+      case 'status': {
+        const held = [...keys.keys()].map(live).filter((k) => k !== undefined)
+        return { ok: true, pid: process.pid, keys: held.map((k) => ({ address: k.address, label: k.label, expiresAt: k.expiresAt, confirm: k.confirm })) }
+      }
       case 'add': {
         // Null means until locked; a zero (or anything else) must never be read as that.
         if (!validLifetime(request.lifetimeSeconds)) {
-          return { ok: false, code: 'INVALID_INPUT', message: 'The lifetime must be null (until locked) or a whole number of seconds above zero' }
+          return { ok: false, code: 'INVALID_INPUT', message: 'The lifetime must be null (until locked) or a whole number of seconds, above zero and at most a year' }
         }
         const key = hexToBytes(request.privateKey)
         const address = getAddress(request.address)
@@ -94,8 +127,10 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         // Unlocking again replaces the key. When that would stop asking before
         // each signature, the person at the desktop decides: otherwise anything
         // that can unlock it could quietly turn --confirm off.
+        // Not live(): a key whose time is up is replaced below, and forgetting it here could stop the agent mid-add.
         const existing = keys.get(address.toLowerCase())
-        if (existing?.confirm && !asks) {
+        const existingLive = existing !== undefined && (existing.expiresAt === null || Date.now() < existing.expiresAt)
+        if (existingLive && existing.confirm && !asks) {
           const lifetime = request.lifetimeSeconds === null ? 'until you lock it' : `for ${lifetimeText(request.lifetimeSeconds)}`
           const refused = await askAtDesktop(
             existing,
@@ -126,13 +161,8 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
           key,
           prefs,
         }
-        if (request.lifetimeSeconds !== null) {
-          held.timer = setTimeout(() => {
-            void logLock(held, 'The unlock expired: locked')
-            forget(address)
-          }, request.lifetimeSeconds * 1000)
-        }
         keys.set(address.toLowerCase(), held)
+        watchExpiry(held)
         clearTimeout(firstKeyTimer)
         await addLog({
           action: 'agent.unlock',
@@ -156,7 +186,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         }
         return { ok: true }
       case 'sign-transaction': {
-        const held = keys.get(request.address.toLowerCase())
+        const held = live(request.address)
         if (!held) return { ok: false, code: 'PASSWORD_REQUIRED', message: `${request.address} isn't unlocked in the agent` }
         const transaction = parseTransaction(request.transaction)
         const problems = approvalProblems(transaction)
@@ -170,7 +200,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         return { ok: true, signed }
       }
       case 'sign-safe-tx': {
-        const held = keys.get(request.address.toLowerCase())
+        const held = live(request.address)
         if (!held) return { ok: false, code: 'PASSWORD_REQUIRED', message: `${request.address} isn't unlocked in the agent` }
         const tx = safeTxFromJson(request.tx)
         const safe = getAddress(request.safe)
@@ -187,7 +217,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         return { ok: true, signed }
       }
       case 'sign-delegation': {
-        const held = keys.get(request.address.toLowerCase())
+        const held = live(request.address)
         if (!held) return { ok: false, code: 'PASSWORD_REQUIRED', message: `${request.address} isn't unlocked in the agent` }
         const transaction = parseTransaction(request.transaction)
         const contract = getAddress(request.contract)
@@ -204,7 +234,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         return { ok: true, signed }
       }
       case 'sign-authorization': {
-        const held = keys.get(request.address.toLowerCase())
+        const held = live(request.address)
         if (!held) return { ok: false, code: 'PASSWORD_REQUIRED', message: `${request.address} isn't unlocked in the agent` }
         const contract = getAddress(request.contract)
         const problems = authorizationProblems(contract, request.chainId)
@@ -223,7 +253,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         return { ok: true, signed: serializeSignature(signed) }
       }
       case 'sign-batch': {
-        const held = keys.get(request.address.toLowerCase())
+        const held = live(request.address)
         if (!held) return { ok: false, code: 'PASSWORD_REQUIRED', message: `${request.address} isn't unlocked in the agent` }
         const batch = batchFromJson(request.batch)
         // Safe approvals inside a batch get the same check as on their own.
@@ -264,8 +294,8 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
     if (answer === 'timeout') {
       return { ok: false, code: 'CONFIRM_TIMEOUT', message: `Nobody answered the desktop dialog within ${CONFIRM_TIMEOUT_SECONDS / 60} minutes` }
     }
-    // The key may have been locked while the dialog was open.
-    if (!keys.has(held.address.toLowerCase())) return { ok: false, code: 'PASSWORD_REQUIRED', message: 'The wallet was locked' }
+    // The key may have been locked, have expired, or been unlocked again (its bytes zeroed) while the dialog was open.
+    if (live(held.address) !== held) return { ok: false, code: 'PASSWORD_REQUIRED', message: 'The wallet was locked, or its unlock expired, while the dialog was open' }
     return undefined
   }
 

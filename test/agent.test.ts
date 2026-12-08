@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -14,7 +14,7 @@ import type { ConfirmVerb } from '../src/lib/agent/confirm'
 import { stringContaining } from './matchers'
 import { walletSigner } from '../src/lib/signer'
 import { importSecretWallet, resolveWallet } from '../src/lib/wallets'
-import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, errorCode, useTempHome, VITALIK } from './helpers'
+import { ANVIL, ANVIL_KEY_0, ANVIL_KEY_1, ANVIL_PHRASE, errorCode, useTempHome, VITALIK } from './helpers'
 
 useTempHome()
 
@@ -243,6 +243,60 @@ describe.skipIf(process.platform === 'win32')('ethnym agent', () => {
     }
   })
 
+  test("won't sign once the clock passes the expiry, even if the timer hasn't fired (after sleep, say)", async () => {
+    const dir = socketDir()
+    await serveAgent({ socketPath: dir.path })
+    const ask = (request: Parameters<typeof agentRequest>[0]) => agentRequest(request, { socketPath: dir.path })
+    try {
+      unwrap(await ask({ type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: 600, confirm: false }))
+      unwrap(await ask({ type: 'sign-transaction', address: ANVIL[1], transaction: serializeTransaction(TX) }))
+      // The clock jumps past the expiry; no timer runs in between.
+      setSystemTime(new Date(Date.now() + 601_000))
+      expect(await ask({ type: 'sign-transaction', address: ANVIL[1], transaction: serializeTransaction(TX) })).toMatchObject({
+        ok: false,
+        code: 'PASSWORD_REQUIRED',
+      })
+    } finally {
+      setSystemTime()
+      dir.done()
+    }
+  })
+
+  test('an expired key is never reported, and is locked when status sees it', async () => {
+    const dir = socketDir()
+    await serveAgent({ socketPath: dir.path })
+    const ask = (request: Parameters<typeof agentRequest>[0]) => agentRequest(request, { socketPath: dir.path })
+    try {
+      unwrap(await ask({ type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: 600, confirm: false }))
+      unwrap(await ask({ type: 'add', address: ANVIL[0], label: 'Other', privateKey: ANVIL_KEY_0, lifetimeSeconds: null, confirm: false }))
+      setSystemTime(new Date(Date.now() + 601_000))
+      expect(unwrap(await ask({ type: 'status' })).keys?.map((k) => k.label)).toEqual(['Other'])
+      unwrap(await ask({ type: 'remove-all' }))
+    } finally {
+      setSystemTime()
+      dir.done()
+    }
+  })
+
+  test('an unlock for 30 days stays, past the longest timer Bun can set (about 24.8 days)', async () => {
+    const dir = socketDir()
+    await serveAgent({ socketPath: dir.path })
+    const ask = (request: Parameters<typeof agentRequest>[0]) => agentRequest(request, { socketPath: dir.path })
+    try {
+      unwrap(await ask({ type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: 30 * 86_400, confirm: false }))
+      await Bun.sleep(100)
+      expect(unwrap(await ask({ type: 'status' })).keys).toHaveLength(1)
+      // Longer than a year is refused: 0 means until locked.
+      expect(await ask({ type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: 366 * 86_400, confirm: false })).toMatchObject({
+        ok: false,
+        code: 'INVALID_INPUT',
+      })
+      unwrap(await ask({ type: 'remove-all' }))
+    } finally {
+      dir.done()
+    }
+  })
+
   test('forgets a key when its time is up', async () => {
     const dir = socketDir()
     await serveAgent({ socketPath: dir.path })
@@ -341,6 +395,12 @@ test('parses durations', () => {
   expect(parseDuration('0')).toBeNull()
   expect(parseDuration('forever')).toBeNull()
   expect(() => parseDuration('soon')).toThrow(/duration/)
+})
+
+test('durations over a year are refused', () => {
+  expect(parseDuration('365d')).toBe(365 * 86_400)
+  expect(() => parseDuration('366d')).toThrow('longer than a year')
+  expect(() => parseDuration('99999999999d')).toThrow('longer than a year')
 })
 
 test('a zero with a unit is refused, not read as "until locked"', () => {

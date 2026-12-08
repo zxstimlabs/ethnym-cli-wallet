@@ -164,10 +164,16 @@ export function parseDuration(input: string): number | null {
   if (seconds === 0) {
     throw new WalletError('INVALID_INPUT', `"${input}" is no time at all: write a duration like 30m or 1h, or 0 to stay unlocked until \`ethnym lock\``)
   }
+  if (seconds > MAX_LIFETIME_SECONDS) {
+    throw new WalletError('INVALID_INPUT', `"${input}" is longer than a year: write 0 to stay unlocked until \`ethnym lock\``)
+  }
   return seconds
 }
 
-/** A lifetime from another process is null (until locked) or a whole number of seconds above zero. */
+/** The longest an unlock can be timed: a year. Longer is 0, until `ethnym lock`. */
+export const MAX_LIFETIME_SECONDS = 365 * 86_400
+
+/** A lifetime from another process is null (until locked) or a whole number of seconds, above zero and at most a year. */
 export function validLifetime(seconds: unknown): seconds is number | null {
-  return seconds === null || (typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0)
+  return seconds === null || (typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0 && seconds <= MAX_LIFETIME_SECONDS)
 }

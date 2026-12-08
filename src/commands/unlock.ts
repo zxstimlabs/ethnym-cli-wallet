@@ -35,7 +35,7 @@ export function registerUnlockCommands(cli: Cli.Cli) {
       'Unlock a wallet in the ethnym agent, like ssh-add: agents can then sign with it, without its password, until it expires or is locked',
     args: z.object({ wallet: walletArg }),
     options: z.object({
-      for: z.string().default('1h').describe('How long to keep it unlocked: 30m, 1h, 8h, 1d. 0 means until `ethnym lock`'),
+      for: z.string().default('1h').describe('How long to keep it unlocked: 30m, 1h, 8h, 1d, up to 365d. 0 means until `ethnym lock`'),
       confirm: z.boolean().optional().describe('Ask in a desktop dialog before every signature, like `ssh-add -c`'),
       passwordFile: passwordFileOption,
     }),
