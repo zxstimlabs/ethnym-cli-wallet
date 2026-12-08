@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Hex, parseEther, recoverTransactionAddress, serializeTransaction, type TransactionSerializable } from 'viem'
-import { agentRequest, unwrap } from '../src/lib/agent/client'
+import { agentEnv, agentRequest, unwrap } from '../src/lib/agent/client'
 import { describeTransaction } from '../src/lib/agent/describe'
 import { parseDuration } from '../src/lib/agent/protocol'
 import { serveAgent } from '../src/lib/agent/server'
+import { envWithoutSecrets } from '../src/lib/password'
 import { walletSigner } from '../src/lib/signer'
 import { importSecretWallet, resolveWallet } from '../src/lib/wallets'
 import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, useTempHome, VITALIK } from './helpers'
@@ -183,6 +184,33 @@ test('describes token and NFT transfers from their calldata', () => {
   expect(lines).toContain('Token transfer: 100 USDC (decimals as reported by the caller)')
   expect(lines).toContain(`To: ${VITALIK}`)
   expect(lines).toContain(`Token contract: ${ANVIL[2]}`)
+})
+
+test("the agent starts with only the environment it needs: no password, and the system's PATH", () => {
+  const env = agentEnv({
+    HOME: '/Users/me',
+    PATH: '/Users/me/bin:/opt/homebrew/bin:/usr/bin',
+    ETHNYM_PASSWORD: 'hunter2',
+    ETHNYM_BACKUP_PASSWORD: 'hunter3',
+    ETHNYM_HOME: '/Users/me/.ethnym-x',
+    XDG_RUNTIME_DIR: '/run/user/1000',
+    DISPLAY: ':0',
+    AWS_SECRET_ACCESS_KEY: 'x',
+  })
+  expect(env).toEqual({
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME: '/Users/me',
+    ETHNYM_HOME: '/Users/me/.ethnym-x',
+    XDG_RUNTIME_DIR: '/run/user/1000',
+    DISPLAY: ':0',
+  })
+})
+
+test('programs ethnym starts in the background get its environment without the passwords', () => {
+  expect(envWithoutSecrets({ PATH: '/usr/bin', HTTPS_PROXY: 'http://proxy', ETHNYM_PASSWORD: 'a', ETHNYM_BACKUP_PASSWORD: 'b' })).toEqual({
+    PATH: '/usr/bin',
+    HTTPS_PROXY: 'http://proxy',
+  })
 })
 
 test('parses durations', () => {

@@ -61,16 +61,49 @@ export function unwrap(
   return response
 }
 
+/** What the agent keeps of the environment that starts it: where its home and socket are, and what a dialog needs to open. */
+const AGENT_ENV = [
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'ETHNYM_HOME',
+  'XDG_RUNTIME_DIR',
+  'DISPLAY',
+  'WAYLAND_DISPLAY',
+  'XAUTHORITY',
+  'DBUS_SESSION_BUS_ADDRESS',
+] as const
+
+/**
+ * The agent's environment: only AGENT_ENV, and the system's PATH. Not the
+ * caller's whole environment: a password in ETHNYM_PASSWORD would stay in a
+ * long-lived process, and the caller's PATH could put another program in
+ * place of a dialog's.
+ */
+export function agentEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }
+  for (const key of AGENT_ENV) {
+    const value = env[key]
+    if (value) out[key] = value
+  }
+  return out
+}
+
 /**
  * Starts the agent in the background if it isn't running: this same program
- * with `agent serve`, detached so it outlives the command that started it.
+ * with `agent serve`, detached so it outlives the command that started it,
+ * with only the environment it needs (agentEnv).
  */
 export async function ensureAgent(): Promise<void> {
   if (await agentRequest({ type: 'status' })) return
   report('Starting the ethnym agent…')
   const embedded = Bun.main.includes('$bunfs') || Bun.main.includes('~BUN')
   const command = embedded ? [process.execPath, 'agent', 'serve'] : [process.execPath, Bun.main, 'agent', 'serve']
-  const child = Bun.spawn(command, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true } as Parameters<typeof Bun.spawn>[1])
+  const child = Bun.spawn(command, { env: agentEnv(), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true } as Parameters<typeof Bun.spawn>[1])
   child.unref()
   for (let i = 0; i < 50; i++) {
     await Bun.sleep(100)

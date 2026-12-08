@@ -24,6 +24,22 @@ async function passwordFromFile(path: string): Promise<string> {
   return text.replace(/\r?\n$/, '')
 }
 
+/** The environment variables that can hold a password. */
+export const SECRET_ENV = ['ETHNYM_PASSWORD', 'ETHNYM_BACKUP_PASSWORD'] as const
+
+/**
+ * This process's environment without the passwords in it, for a program ethnym
+ * starts that doesn't need them (the background update check, a new build's
+ * trial run): a long-lived process would keep a password where `ps eww` shows it.
+ */
+export function envWithoutSecrets(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined && !(SECRET_ENV as readonly string[]).includes(key)) out[key] = value
+  }
+  return out
+}
+
 export const NOT_INTERACTIVE_HINT =
   'Run `ethnym unlock` in a terminal first, link an SSH key with `ethnym ssh link` or Touch ID with `ethnym touchid link`, or set ETHNYM_PASSWORD or --password-file.'
 

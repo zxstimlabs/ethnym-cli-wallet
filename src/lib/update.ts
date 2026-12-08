@@ -7,6 +7,7 @@ import { RELEASE_BUILD, VERSION } from '../version'
 import { agentRequest } from './agent/client'
 import { WalletError } from './errors'
 import { addLog } from './logs'
+import { envWithoutSecrets } from './password'
 import { report } from './progress'
 import { assertOnline, loadSettings } from './settings-store'
 import { readDoc, writeDoc } from './store'
@@ -366,7 +367,7 @@ async function checkItRuns(file: string, version: string): Promise<void> {
   const home = await mkdtemp(join(tmpdir(), 'ethnym-update-'))
   try {
     const run = Bun.spawn([file, '--version'], {
-      env: { ...process.env, ETHNYM_HOME: home, ETHNYM_NO_UPDATE_CHECK: '1' },
+      env: { ...envWithoutSecrets(), ETHNYM_HOME: home, ETHNYM_NO_UPDATE_CHECK: '1' },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'ignore',
@@ -474,7 +475,7 @@ export async function checkInBackground(): Promise<void> {
     if (last && Date.now() - last.checkedAt < DAY) return
     // Noted first, so commands run at the same moment don't each start one.
     writeDoc('update-check', { checkedAt: Date.now(), latest: last?.latest ?? null } satisfies LastCheck)
-    spawn(process.execPath, [], { detached: true, stdio: 'ignore', env: { ...process.env, ETHNYM_UPDATE_CHECK_ONLY: '1' } }).unref()
+    spawn(process.execPath, [], { detached: true, stdio: 'ignore', env: { ...envWithoutSecrets(), ETHNYM_UPDATE_CHECK_ONLY: '1' } }).unref()
   } catch {}
 }
 
