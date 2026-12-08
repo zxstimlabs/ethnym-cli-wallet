@@ -68,9 +68,20 @@ export async function ensureHome(): Promise<string> {
 
 function ensureHomeSync(): string {
   const home = ethnymHome()
-  mkdirSync(home, { recursive: true, mode: 0o700 })
-  // mkdir leaves an existing folder's mode alone.
-  if (process.platform !== 'win32') chmodSync(home, 0o700)
+  try {
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    // mkdir leaves an existing folder's mode alone.
+    if (process.platform !== 'win32') chmodSync(home, 0o700)
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    const where = process.env.ETHNYM_HOME ? 'Point ETHNYM_HOME at a folder, or unset it.' : 'Move that file out of the way.'
+    if (code === 'EEXIST' || code === 'ENOTDIR') {
+      throw new WalletError('STORAGE_ERROR', `ethnym's home ${home} isn't a folder: there's a file in the way`, { hint: where })
+    }
+    throw new WalletError('STORAGE_ERROR', `ethnym can't use ${home} as its home folder: ${error instanceof Error ? error.message : String(error)}`, {
+      hint: 'Check that you can write to it.',
+    })
+  }
   return home
 }
 

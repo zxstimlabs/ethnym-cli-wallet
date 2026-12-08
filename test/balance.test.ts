@@ -35,6 +35,21 @@ describe('getBalance', () => {
   })
 
   test.each([
+    ['a negative hex number', '-0x1'],
+    ['an object', { balance: 1 }],
+  ])('reports a balance the RPC sent as %s as an RPC_ERROR, not UNKNOWN', async (_, balance) => {
+    const rpc = mockRpc({ chainId: base.id, wei: 0n, balance })
+    try {
+      const error = await walletError(getBalance({ target: VITALIK, chain: 'base', rpcUrl: rpc.url }))
+      expect(error.code).toBe('RPC_ERROR')
+      expect(error.message).toContain("can't read")
+      expect(error.hint).toContain('ethnym rpc add')
+    } finally {
+      await rpc.stop()
+    }
+  })
+
+  test.each([
     ['not an address or name', 'nope'],
     ['bad checksum', '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96046'],
     ['too short', '0x1234'],

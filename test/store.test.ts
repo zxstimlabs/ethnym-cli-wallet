@@ -77,6 +77,16 @@ test('the first run imports the JSON files from before the database, and keeps t
   expect(existsSync(join(home.path(), 'address-book.json'))).toBe(true)
 })
 
+test('a home that is a file, not a folder, is a STORAGE_ERROR that says how to fix it', async () => {
+  mkdirSync(join(home.path(), '..'), { recursive: true })
+  writeFileSync(home.path(), 'not a folder')
+  await expect(listWallets()).rejects.toMatchObject({
+    code: 'STORAGE_ERROR',
+    message: stringContaining("isn't a folder"),
+    hint: stringContaining('ETHNYM_HOME'),
+  })
+})
+
 test("a JSON file that can't be read stops the import, changing nothing", async () => {
   writeJson('address-book.json', [{ id: 'c1', name: 'Vitalik', address: VITALIK }])
   writeJson('wallets.json', '[{"id": "cut short')

@@ -20,6 +20,14 @@ export async function rpc<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn()
   } catch (error) {
+    // Outside viem's own errors, a client call throws when it can't read what
+    // the RPC sent: BigInt("-0x1") for a balance, a formatter given an object.
+    if (error instanceof SyntaxError || error instanceof TypeError) {
+      throw new WalletError('RPC_ERROR', `The RPC sent a result ethnym can't read (${error.message})`, {
+        retryable: false,
+        hint: 'The RPC may be broken or not an Ethereum node. If it keeps happening, use another one: `ethnym rpc add`.',
+      })
+    }
     if (!(error instanceof BaseError)) throw error
     const failed = error.walk((e) => typeof (e as { status?: unknown }).status === 'number') as (BaseError & { status: number; url?: string }) | null
     if (failed?.status === 402) {
