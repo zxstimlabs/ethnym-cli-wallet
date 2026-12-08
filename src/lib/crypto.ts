@@ -1,7 +1,13 @@
 export const KDF_ITERATIONS = 600_000;
 
+/**
+ * Base64 of any size. Not `btoa(String.fromCharCode(...bytes))`: spreading
+ * every byte as an argument overflows the call stack past about 600 KB, which
+ * broke encrypted backups of a well-used ethnym. This file is the CLI's own
+ * now; the web wallet's copy may differ.
+ */
 export function toBase64(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes));
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
 export function fromBase64(b64: string): Uint8Array<ArrayBuffer> {

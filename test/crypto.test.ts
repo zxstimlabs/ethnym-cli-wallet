@@ -40,6 +40,17 @@ describe("fromBase64", () => {
     for (let i = 0; i < 256; i++) all[i] = i;
     expect(fromBase64(toBase64(all))).toEqual(all);
   });
+
+  test("round-trips several MB, past where spreading the bytes overflowed the stack", () => {
+    const big = new Uint8Array(4 << 20);
+    for (let i = 0; i < big.length; i += 65_536) crypto.getRandomValues(big.subarray(i, i + 65_536));
+    expect(fromBase64(toBase64(big))).toEqual(big);
+  });
+
+  test("encodes only the bytes a view covers", () => {
+    const whole = new Uint8Array([1, 2, 3, 72, 105, 9]);
+    expect(toBase64(whole.subarray(3, 5))).toBe("SGk="); // "Hi"
+  });
 });
 
 // ── KDF_ITERATIONS ───────────────────────────────────────────────────────────
@@ -98,6 +109,12 @@ describe("encrypt + decrypt", () => {
     const encrypted = await encrypt(payload, "pass");
     const decrypted = await decrypt(encrypted, "pass");
     expect(decrypted).toBe(payload);
+  });
+
+  test("round-trips a payload of a few MB, as a backup with years of logs", async () => {
+    const payload = JSON.stringify({ logs: Array.from({ length: 12_000 }, (_, i) => ({ id: i, text: "x".repeat(240) })) });
+    expect(payload.length).toBeGreaterThan(3_000_000);
+    expect(await decrypt(await encrypt(payload, "pass"), "pass")).toBe(payload);
   });
 
   test("produces base64-encoded output fields", async () => {

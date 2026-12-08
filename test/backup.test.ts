@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { z } from 'incur'
 import { join } from 'node:path'
 import { encrypt } from '@/lib/crypto'
-import { loadLogs } from '../src/lib/logs'
+import { addLog, loadLogs } from '../src/lib/logs'
 import { backupFileName, createBackup, createPlainBackup, isPlainBackup, openBackup, openPlainBackup, restoreBackup } from '../src/lib/backup'
 import { addContact, loadContacts } from '../src/lib/contacts'
 import { qrRows } from '../src/lib/qr-text'
@@ -12,7 +12,7 @@ import { readStore, writeStore } from '../src/lib/store'
 import { loadTransactions, recordTransaction } from '../src/lib/transactions'
 import { importSecretWallet, listWallets, loadState } from '../src/lib/wallets'
 import type { SafeRecord } from '../src/types/safe'
-import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, runCli, useTempHome, VITALIK } from './helpers'
+import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, runCli, SLOW_TEST_MS, useTempHome, VITALIK } from './helpers'
 
 const home = useTempHome()
 
@@ -98,6 +98,18 @@ test('backups carry Safes, their proposals and the logs, but not unlock links', 
   // Again: nothing new.
   expect(await restoreBackup(await openBackup(backup, 'backup pw'))).toMatchObject({ safes: { added: 0, skipped: 1 }, logs: { added: 0, skipped: 2 } })
 })
+
+test('an encrypted backup of a well-used ethnym, with over a MB of logs, exports and restores', async () => {
+  await setLogs(true)
+  for (let i = 0; i < 4000; i++) await addLog({ action: 'contact.add', text: `${i} ${'x'.repeat(240)}` })
+  const { backup, counts } = await createBackup('backup pw')
+  expect(counts.logs).toBe(4001)
+  expect(JSON.stringify(backup).length).toBeGreaterThan(1_000_000)
+
+  newDevice()
+  const restored = await restoreBackup(await openBackup(backup, 'backup pw'))
+  expect(restored.logs).toEqual({ added: 4001, skipped: 0 })
+}, SLOW_TEST_MS)
 
 test('a plain backup is readable JSON and restores without a password', async () => {
   await importSecretWallet({ secret: ANVIL_PHRASE, name: 'Anvil', password: 'pw' })
