@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadLogs, logsOn } from '../src/lib/logs'
 import { loadContacts } from '../src/lib/contacts'
@@ -43,7 +43,7 @@ const snapshots = () => readdirSync(join(home.path(), 'pre-migration'))
 /** The schema version a database says it has. */
 const stored = (db: Database) => (db.query("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string }).value
 
-test('the first run imports the JSON files from before the database, and keeps them in pre-sqlite/', async () => {
+test('the first run imports the JSON files from before the database, then deletes them', async () => {
   const wallet = encryptSecretPhrase(ANVIL_PHRASE, 'pw', 'Anvil')
   writeJson('wallets.json', [wallet])
   writeJson('state.json', { activeWallet: { id: wallet.id, address: wallet.address } })
@@ -66,9 +66,8 @@ test('the first run imports the JSON files from before the database, and keeps t
 
   for (const file of ['wallets.json', 'state.json', 'address-book.json', 'settings.json', 'activity.json', 'transactions-history.json', 'activity.jsonl']) {
     expect(existsSync(join(home.path(), file))).toBe(false)
-    expect(existsSync(join(home.path(), 'pre-sqlite', file))).toBe(true)
   }
-  if (process.platform !== 'win32') expect(statSync(join(home.path(), 'pre-sqlite')).mode & 0o777).toBe(0o700)
+  expect(existsSync(join(home.path(), 'pre-sqlite'))).toBe(false)
 
   // A JSON file that turns up later (an older ethnym) is left alone.
   closeDatabase()
@@ -103,7 +102,55 @@ test("a JSON file that can't be read stops the import, changing nothing", async 
   writeJson('wallets.json', [])
   expect(await listWallets()).toEqual([])
   expect((await loadContacts()).length).toBe(1)
-  expect(existsSync(join(home.path(), 'pre-sqlite', 'address-book.json'))).toBe(true)
+  expect(existsSync(join(home.path(), 'address-book.json'))).toBe(false)
+  expect(existsSync(join(home.path(), 'pre-sqlite'))).toBe(false)
+})
+
+// pre-sqlite/, as an earlier ethnym left it.
+const dir = () => join(home.path(), 'pre-sqlite')
+/** Leaves pre-sqlite/ as an earlier ethnym did, with these files, and opens the database again. */
+function leave(files: Record<string, unknown>) {
+  closeDatabase()
+  mkdirSync(dir(), { recursive: true })
+  for (const [file, value] of Object.entries(files)) writeFileSync(join(dir(), file), typeof value === 'string' ? value : JSON.stringify(value))
+  database()
+}
+const kept = () => existsSync(dir())
+const imported = () => database().query("INSERT INTO meta (key, value) VALUES ('imported-json', '2026-11-01T00:00:00.000Z')").run()
+
+describe('pre-sqlite/, left by an earlier ethnym', () => {
+  const old = encryptSecretPhrase(ANVIL_PHRASE, 'pw', 'Old')
+
+  test('is deleted when this database imported it: a wallet missing now was deleted here since', () => {
+    imported()
+    leave({ 'wallets.json': [old], 'touchid-links.json': [{ keystore: 'x' }] })
+    expect(kept()).toBe(false)
+  })
+
+  test("is kept while it has a wallet this database doesn't, and goes once it does (a backup restored, say)", async () => {
+    leave({ 'wallets.json': [old], 'address-book.json': [] })
+    expect(kept()).toBe(true)
+    insertWallets([old])
+    closeDatabase()
+    database()
+    expect(kept()).toBe(false)
+  })
+
+  test('is kept when two imports left it: the first may be from a database since lost', () => {
+    imported()
+    leave({ 'wallets.json': [old], 'wallets.json.1764547200000': [] })
+    expect(kept()).toBe(true)
+  })
+
+  test("is kept when a file can't be read, and opening the database never fails over it", () => {
+    leave({ 'wallets.json': '[{"address": "0x cut' })
+    expect(kept()).toBe(true)
+    expect(walletCount()).toBe(0)
+  })
+})
+
+test('deleted rows are overwritten, not left in free pages', () => {
+  expect(database().query('PRAGMA secure_delete').get()).toEqual({ secure_delete: 1 })
 })
 
 test('a transaction that throws changes nothing, and must be synchronous', async () => {
@@ -186,6 +233,21 @@ describe('upgrading the database', () => {
     expect(walletCount()).toBe(1)
     expect(database().query('SELECT count(*) AS n FROM extra').get()).toEqual({ n: 1 })
     expect(snapshots()).toHaveLength(1)
+  })
+
+  test('copies older than 30 days are deleted at the next start', async () => {
+    await importSecretWallet({ secret: ANVIL_PHRASE, name: 'Anvil', password: 'pw' })
+    setMigrations([...MIGRATIONS, v2])
+    database()
+    const [fresh] = snapshots()
+    const stale = join(home.path(), 'pre-migration', `ethnym-v${now}-2026-01-01T00-00-00-000Z-1.db`)
+    writeFileSync(stale, '')
+    const day = 86_400_000
+    utimesSync(stale, new Date(Date.now() - 31 * day), new Date(Date.now() - 31 * day))
+    utimesSync(join(home.path(), 'pre-migration', fresh!), new Date(Date.now() - 29 * day), new Date(Date.now() - 29 * day))
+    closeDatabase()
+    database()
+    expect(snapshots()).toEqual([fresh!])
   })
 
   test('an older ethnym leaves a newer database alone', async () => {

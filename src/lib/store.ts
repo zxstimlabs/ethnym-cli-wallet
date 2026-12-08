@@ -34,8 +34,9 @@ import { report } from './progress'
  * The database has a version: a newer ethnym upgrades it with the MIGRATIONS
  * it hasn't had, after saving a copy to pre-migration/, and an older one leaves
  * a newer database alone. Before the database these were JSON files; the first
- * run imports them and moves them to pre-sqlite/. Backups (backup.ts) export it
- * all as JSON.
+ * run imports them, then deletes them once it's sure the database holds them
+ * (removeImportedFiles). Deleted rows are overwritten (secure_delete), and
+ * upgrade copies go after SNAPSHOT_DAYS. Backups (backup.ts) export it all as JSON.
  */
 export function ethnymHome(): string {
   return process.env.ETHNYM_HOME || join(homedir(), RELEASE_BUILD ? '.ethnym' : '.ethnym-dev')
@@ -164,6 +165,13 @@ export function schemaVersion(): number {
 /** Upgrade snapshots kept in pre-migration/, newest first. */
 const SNAPSHOTS_KEPT = 3
 
+/**
+ * Upgrade snapshots older than this are deleted. An upgrade gone wrong shows
+ * long before, and a snapshot keeps keys as they were: wallets deleted since,
+ * keystores from before they were re-encrypted (keystore-kdf.ts).
+ */
+const SNAPSHOT_DAYS = 30
+
 let open: { path: string; db: Database } | undefined
 
 /**
@@ -204,12 +212,17 @@ function openDatabase(path: string): Database {
     retryWhileBusy(() => db!.exec('PRAGMA journal_mode = WAL'))
     // Every commit reaches the disk before it returns: these are wallets.
     db.exec('PRAGMA synchronous = FULL')
+    // Deleted rows are overwritten with zeros, not left in free pages: a deleted
+    // wallet's keystore, or one from before it was re-encrypted.
+    db.exec('PRAGMA secure_delete = ON')
     if (found < schemaVersion()) {
       // A copy first, so an upgrade that goes wrong in a way SQLite can't undo still loses nothing.
       const snapshot = found > 0 ? snapshotBeforeUpgrade(db, home, found) : undefined
       const imported = upgrade(db, path, home, snapshot)
       if (imported.length) moveImportedFiles(home, imported)
     }
+    removeImportedFiles(db, home)
+    pruneSnapshots(home)
     return db
   } catch (error) {
     db?.close()
@@ -297,6 +310,20 @@ function snapshotBeforeUpgrade(db: Database, home: string, from: number): string
   return file
 }
 
+/** Deletes upgrade snapshots older than SNAPSHOT_DAYS. Never fails opening the database. */
+function pruneSnapshots(home: string): void {
+  const dir = join(home, 'pre-migration')
+  if (!existsSync(dir)) return
+  try {
+    const before = Date.now() - SNAPSHOT_DAYS * 86_400_000
+    for (const f of readdirSync(dir)) {
+      if (/^ethnym-v\d+-.*\.db$/.test(f) && statSync(join(dir, f)).mtimeMs < before) rmSync(join(dir, f), { force: true })
+    }
+  } catch {
+    // Tried again at the next start.
+  }
+}
+
 // ── The JSON files from before the database ─────────────────────────────────
 
 function readJsonFile(home: string, file: string): unknown {
@@ -357,8 +384,9 @@ function importJsonFiles(db: Database, home: string): string[] {
 }
 
 /**
- * Moves imported files to pre-sqlite/, so nothing reads them by mistake. They're
- * kept, not deleted: wallets.json has the wallets' (encrypted) keys.
+ * Moves imported files to pre-sqlite/, so nothing reads them by mistake, for
+ * removeImportedFiles to delete. A file there already (from another import) is
+ * kept under a new name, `wallets.json.<time>`.
  */
 function moveImportedFiles(home: string, files: string[]): void {
   const dir = join(home, 'pre-sqlite')
@@ -370,6 +398,42 @@ function moveImportedFiles(home: string, files: string[]): void {
       // Imported already; a file left behind is only a stale copy.
     }
   }
+}
+
+/**
+ * Deletes pre-sqlite/ once it's sure the database holds what it held: its
+ * wallets.json has the wallets' encrypted keys, and touchid-links.json their
+ * encrypted passwords, which shouldn't outlive a wallet deleted here. Sure
+ * means every wallet in it is saved in the database, or this database
+ * imported it in one import (so a wallet missing now was deleted since). A
+ * file it can't read, or any doubt, keeps the folder: it may be the only copy
+ * of a key. Never fails opening the database.
+ */
+function removeImportedFiles(db: Database, home: string): void {
+  const dir = join(home, 'pre-sqlite')
+  if (!existsSync(dir)) return
+  try {
+    const files = readdirSync(dir)
+    const importedHere = db.query("SELECT 1 FROM meta WHERE key = 'imported-json'").get() !== null
+    if ((importedHere && !files.some((f) => /\.\d+$/.test(f))) || savesEveryWallet(db, dir, files)) rmSync(dir, { recursive: true, force: true })
+  } catch {
+    // Kept, and checked again at the next start.
+  }
+}
+
+/** Whether every wallet in pre-sqlite's wallets.json (and its renamed copies) is saved in the database. Throws for a file it can't read. */
+function savesEveryWallet(db: Database, dir: string, files: string[]): boolean {
+  const saved = db.query('SELECT 1 FROM wallets WHERE address = ?')
+  for (const file of files.filter((f) => /^wallets\.json(\.\d+)?$/.test(f))) {
+    const list: unknown = JSON.parse(readFileSync(join(dir, file), 'utf8'))
+    if (!Array.isArray(list)) return false
+    const records: unknown[] = list
+    for (const record of records) {
+      const address: unknown = typeof record === 'object' && record !== null && 'address' in record ? record.address : undefined
+      if (typeof address !== 'string' || saved.get(address.toLowerCase()) === null) return false
+    }
+  }
+  return true
 }
 
 /**
