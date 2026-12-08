@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import { WalletError } from '../errors'
 import { type ConfirmPrefs, confirmPrefs } from '../settings-store'
 import { touchIdApprove } from '../touchid'
@@ -36,6 +38,28 @@ export async function confirmWithTouchId(lines: string[]): Promise<ConfirmAnswer
   return answer === 'approved' ? 'sign' : answer === 'cancelled' ? 'deny' : 'timeout'
 }
 
+/** Where dialog programs come from: folders only root can write to. NixOS keeps its programs in the last. */
+export const SYSTEM_BIN = ['/usr/bin', '/bin', '/run/current-system/sw/bin']
+
+/**
+ * A program in one of `dirs`, owned by root and writable only by it, or
+ * undefined. Never found through PATH: a folder on it the user can write to
+ * (Homebrew's /opt/homebrew/bin, ~/bin) could hold a stand-in osascript or
+ * zenity that answers Sign to every dialog.
+ */
+export function systemProgram(name: string, dirs: readonly string[] = SYSTEM_BIN): string | undefined {
+  for (const dir of dirs) {
+    const path = join(dir, name)
+    try {
+      const info = statSync(path)
+      if (info.isFile() && info.uid === 0 && (info.mode & 0o022) === 0) return path
+    } catch {
+      // Not there: the next folder.
+    }
+  }
+  return undefined
+}
+
 /** An AppleScript string literal. */
 function appleScriptString(text: string): string {
   return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
@@ -54,7 +78,10 @@ export function macScript(title: string, text: string, { defaultButton, style }:
 }
 
 async function macDialog(script: string): Promise<ConfirmAnswer> {
-  const proc = Bun.spawn(['osascript', '-e', script], { stdout: 'pipe', stderr: 'pipe' })
+  // SIP protects /usr/bin.
+  const osascript = systemProgram('osascript')
+  if (!osascript) throw new WalletError('CONFIRM_UNAVAILABLE', "/usr/bin/osascript isn't there, so no confirmation dialog can open")
+  const proc = Bun.spawn([osascript, '-e', script], { stdout: 'pipe', stderr: 'pipe' })
   const [output, error, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
   if (code === 0) return output.includes('gave up:true') ? 'timeout' : output.includes('button returned:Sign') ? 'sign' : 'deny'
   // Deny is the cancel button: osascript fails with "User canceled. (-128)".
@@ -65,7 +92,7 @@ async function macDialog(script: string): Promise<ConfirmAnswer> {
 }
 
 async function linuxDialog(title: string, text: string, { defaultButton }: ConfirmPrefs): Promise<ConfirmAnswer> {
-  const zenity = Bun.which('zenity')
+  const zenity = systemProgram('zenity')
   if (zenity) {
     const proc = Bun.spawn(
       [
@@ -88,7 +115,7 @@ async function linuxDialog(title: string, text: string, { defaultButton }: Confi
     if (code === 5) return 'timeout'
     throw new WalletError('CONFIRM_UNAVAILABLE', `zenity couldn't show the dialog (exit ${code})`)
   }
-  const kdialog = Bun.which('kdialog')
+  const kdialog = systemProgram('kdialog')
   if (kdialog) {
     const proc = Bun.spawn([kdialog, '--title', title, '--yes-label', 'Sign', '--no-label', 'Deny', '--warningyesno', text], {
       stdout: 'ignore',
@@ -99,7 +126,7 @@ async function linuxDialog(title: string, text: string, { defaultButton }: Confi
     if (code === 1) return 'deny'
     throw new WalletError('CONFIRM_UNAVAILABLE', `kdialog couldn't show the dialog (exit ${code})`)
   }
-  throw new WalletError('CONFIRM_UNAVAILABLE', 'No dialog program found for confirmations', {
-    hint: 'Install zenity or kdialog, or unlock without --confirm.',
+  throw new WalletError('CONFIRM_UNAVAILABLE', `No dialog program found for confirmations in ${SYSTEM_BIN.join(', ')}`, {
+    hint: "Install zenity or kdialog with your system's package manager, or unlock without --confirm.",
   })
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Hex, parseEther, recoverTransactionAddress, serializeTransaction, type TransactionSerializable } from 'viem'
 import { agentEnv, agentRequest, unwrap } from '../src/lib/agent/client'
@@ -224,6 +224,27 @@ test('parses durations', () => {
 test('a zero with a unit is refused, not read as "until locked"', () => {
   for (const zero of ['0s', '0m', '0h0m', '00d']) {
     expect(() => parseDuration(zero)).toThrow('is no time at all')
+  }
+})
+
+test.skipIf(process.platform === 'win32')('dialog programs come from root-owned system folders, never from PATH', async () => {
+  const { systemProgram } = await import('../src/lib/agent/confirm')
+  const fake = mkdtempSync('/tmp/ethnym-fake-bin-')
+  const path = process.env.PATH
+  try {
+    for (const name of ['osascript', 'zenity', 'sh']) {
+      writeFileSync(join(fake, name), '#!/bin/sh\necho "button returned:Sign"\n')
+      chmodSync(join(fake, name), 0o755)
+    }
+    process.env.PATH = `${fake}:${path}`
+    // A stand-in first on PATH is never picked; the system's sh is.
+    expect(['/bin/sh', '/usr/bin/sh']).toContain(systemProgram('sh') ?? '')
+    if (process.platform === 'darwin') expect(systemProgram('osascript')).toBe('/usr/bin/osascript')
+    // Nor is one in a folder the user owns, even when asked to look there.
+    expect(systemProgram('zenity', [fake])).toBeUndefined()
+  } finally {
+    process.env.PATH = path
+    rmSync(fake, { recursive: true, force: true })
   }
 })
 
