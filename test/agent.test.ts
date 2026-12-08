@@ -1,15 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { type Hex, parseEther, recoverTransactionAddress, serializeTransaction, type TransactionSerializable } from 'viem'
 import { agentEnv, agentRequest, unwrap } from '../src/lib/agent/client'
 import { describeTransaction } from '../src/lib/agent/describe'
-import { parseDuration } from '../src/lib/agent/protocol'
+import { isPrivateFolder, parseDuration } from '../src/lib/agent/protocol'
 import { serveAgent } from '../src/lib/agent/server'
 import { envWithoutSecrets } from '../src/lib/password'
 import { walletSigner } from '../src/lib/signer'
 import { importSecretWallet, resolveWallet } from '../src/lib/wallets'
-import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, useTempHome, VITALIK } from './helpers'
+import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, errorCode, useTempHome, VITALIK } from './helpers'
 
 useTempHome()
 
@@ -75,6 +76,37 @@ describe.skipIf(process.platform === 'win32')('ethnym agent', () => {
     } finally {
       dir.done()
     }
+  })
+
+  test("the client won't connect through a socket folder others can open: whoever listens there would get the key", async () => {
+    for (const mode of [0o755, 0o750, 0o701]) {
+      const dir = socketDir()
+      chmodSync(join(dir.path, '..'), mode)
+      const heard: string[] = []
+      const listener = createServer((socket) => socket.on('data', (chunk) => heard.push(String(chunk))))
+      await new Promise<void>((resolve) => listener.listen(dir.path, resolve))
+      try {
+        const add = { type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: 60, confirm: false } as const
+        expect(await errorCode(agentRequest(add, { socketPath: dir.path }))).toBe('AGENT_UNAVAILABLE')
+        await Bun.sleep(50)
+        expect(heard).toEqual([])
+      } finally {
+        listener.close()
+        dir.done()
+      }
+    }
+    // No folder at all is no agent, as before.
+    expect(await agentRequest({ type: 'status' }, { socketPath: '/tmp/ethnym-none-here/agent.sock' })).toBeUndefined()
+  })
+
+  test("a private folder is a real one, this user's, that no one else can open", () => {
+    const folder = { uid: 501, mode: 0o40700, isDirectory: () => true, isSymbolicLink: () => false }
+    expect(isPrivateFolder(folder, 501)).toBe(true)
+    expect(isPrivateFolder({ ...folder, uid: 502 }, 501)).toBe(false)
+    expect(isPrivateFolder({ ...folder, mode: 0o40710 }, 501)).toBe(false)
+    expect(isPrivateFolder({ ...folder, mode: 0o40701 }, 501)).toBe(false)
+    expect(isPrivateFolder({ ...folder, isSymbolicLink: () => true }, 501)).toBe(false)
+    expect(isPrivateFolder({ ...folder, isDirectory: () => false }, 501)).toBe(false)
   })
 
   test('refuses a key that does not match its address', async () => {

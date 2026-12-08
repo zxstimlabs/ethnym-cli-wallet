@@ -1,13 +1,14 @@
 import { connect } from 'node:net'
 import { WalletError } from '../errors'
 import { report } from '../progress'
-import { type AgentRequest, type AgentResponse, agentSocketPath } from './protocol'
+import { type AgentRequest, type AgentResponse, agentSocketPath, socketDirReady } from './protocol'
 
 /**
  * Sends one request to the ethnym agent. Resolves undefined when no agent is
- * running (no socket, or nothing listening on it).
+ * running (no socket, or nothing listening on it). Throws AGENT_UNAVAILABLE
+ * when the socket's folder isn't private, without connecting.
  */
-export function agentRequest(
+export async function agentRequest(
   request: AgentRequest,
   { socketPath, timeoutMs = 5_000 }: { socketPath?: string; timeoutMs?: number } = {},
 ): Promise<AgentResponse | undefined> {
@@ -15,8 +16,9 @@ export function agentRequest(
   try {
     path = socketPath ?? agentSocketPath()
   } catch {
-    return Promise.resolve(undefined)
+    return undefined
   }
+  if (!(await socketDirReady(path))) return undefined
   return new Promise((resolve, reject) => {
     const socket = connect(path)
     let buffer = ''

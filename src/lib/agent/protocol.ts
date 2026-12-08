@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Address, Hex } from 'viem'
 import type { WalletErrorCode } from '../errors'
 import type { BatchJson } from '../batch'
@@ -108,20 +108,43 @@ export function agentSocketPath(): string {
 }
 
 /**
- * Creates the socket's folder, or checks an existing one: a real folder (not a
- * link), owned by this user, that no one else can open. Otherwise another user
- * could have put a socket there to collect keys.
+ * Whether a folder (from lstat) is private: a real folder, not a link, owned
+ * by this user, that no one else can open. The socket's folder must be, or
+ * another user could have made it first and be listening there for keys:
+ * /tmp is shared, and the folder's name is easy to guess.
  */
+export function isPrivateFolder(info: { uid: number; mode: number; isDirectory(): boolean; isSymbolicLink(): boolean }, uid = process.getuid?.()): boolean {
+  return info.isDirectory() && !info.isSymbolicLink() && info.uid === uid && (info.mode & 0o077) === 0
+}
+
+function notPrivate(dir: string, who: string): WalletError {
+  return new WalletError('AGENT_UNAVAILABLE', `${dir} isn't a private folder owned by you, so ${who}`, {
+    hint: 'Remove it, or set XDG_RUNTIME_DIR to a private folder.',
+  })
+}
+
+/** Creates the socket's folder, or checks an existing one (isPrivateFolder), for the agent to listen in. */
 export async function secureSocketDir(socketPath: string): Promise<void> {
-  const dir = join(socketPath, '..')
+  const dir = dirname(socketPath)
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  const info = await lstat(dir)
-  const mine = info.uid === process.getuid?.()
-  if (!info.isDirectory() || info.isSymbolicLink() || !mine || (info.mode & 0o077) !== 0) {
-    throw new WalletError('AGENT_UNAVAILABLE', `${dir} isn't a private folder owned by you, so the agent won't use it`, {
-      hint: 'Remove it, or set XDG_RUNTIME_DIR to a private folder.',
-    })
+  if (!isPrivateFolder(await lstat(dir))) throw notPrivate(dir, "the agent won't use it")
+}
+
+/**
+ * Checks the socket's folder before a client connects: false when there's
+ * none (so no agent), and throws when it isn't private (isPrivateFolder),
+ * since whoever listens there would get what the client sends, keys included.
+ */
+export async function socketDirReady(socketPath: string): Promise<boolean> {
+  const dir = dirname(socketPath)
+  let info
+  try {
+    info = await lstat(dir)
+  } catch {
+    return false
   }
+  if (!isPrivateFolder(info)) throw notPrivate(dir, "ethnym won't talk to an agent there")
+  return true
 }
 
 /**
