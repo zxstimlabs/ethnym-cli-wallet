@@ -2,10 +2,10 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { decryptSecret, importWallet, secretToString } from '@/lib/ethnym-wallet'
 import { isPasskeyWallet, walletLabel } from '@/lib/wallet-meta'
-import { accountPrivateKey } from '../lib/account-key'
-import { agentRequest, ensureAgent, unwrap } from '../lib/agent/client'
+import { agentRequest } from '../lib/agent/client'
 import { type BackupCounts, backupFileName, createBackup, createPlainBackup, isPlainBackup, openBackup, openPlainBackup, restoreBackup } from '../lib/backup'
 import { ANSWER_TEXT, previewConfirmDialog } from '../lib/agent/preview'
+import { unlockInAgent } from '../lib/agent/unlock'
 import { chainNames, chains, defaultRpcUrl, paidRpcUrl } from '../lib/chains'
 import { WalletError } from '../lib/errors'
 import { creditsSeen, describeCredits, describeFreeAllowance, freeAllowanceFor, keyHashOf } from '../lib/rpc-usage'
@@ -431,19 +431,8 @@ async function unlockMenu(state: MenuState) {
   ])
   const confirm = await yes('Confirm each signature in a desktop dialog?', true)
   const password = await walletPassword(wallet)
-  const key = await run(`Unlocking ${walletLabel(wallet)}…`, async () => {
-    const privateKey = await accountPrivateKey(wallet, password)
-    await ensureAgent()
-    report('Handing the key to the ethnym agent…')
-    unwrap(await agentRequest({ type: 'add', address: wallet.address as `0x${string}`, label: walletLabel(wallet), privateKey, lifetimeSeconds: lifetime, confirm }))
-    const held = unwrap(await agentRequest({ type: 'status' }))
-    return held.keys?.find((k) => k.address.toLowerCase() === wallet.address.toLowerCase())
-  }, () => 'Unlocked')
-  p.log.success(
-    key
-      ? unlockedText(walletLabel(wallet), key, 'Unlock it again and choose to confirm, to approve each one in a desktop dialog.')
-      : `Unlocked ${walletLabel(wallet)} for agents.`,
-  )
+  const key = await run(`Unlocking ${walletLabel(wallet)}…`, () => unlockInAgent(wallet, password, { lifetimeSeconds: lifetime, confirm }), () => 'Unlocked')
+  p.log.success(unlockedText(walletLabel(wallet), key, 'Unlock it again and choose to confirm, to approve each one in a desktop dialog.'))
 }
 
 function backupSummary(c: BackupCounts): string {

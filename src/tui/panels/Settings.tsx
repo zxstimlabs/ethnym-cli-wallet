@@ -3,9 +3,9 @@ import { useEffect, useState } from 'react'
 import { useLoad } from '../data'
 import type { Wallet } from '@/types/wallet'
 import { isPasskeyWallet, needsPassword, walletLabel } from '@/lib/wallet-meta'
-import { accountPrivateKey } from '../../lib/account-key'
-import { agentRequest, ensureAgent, unwrap } from '../../lib/agent/client'
+import { agentRequest } from '../../lib/agent/client'
 import type { AgentKey } from '../../lib/agent/protocol'
+import { unlockInAgent } from '../../lib/agent/unlock'
 import { chainNames, chains, defaultRpcUrl } from '../../lib/chains'
 import { creditsSeen, describeCredits, describeFreeAllowance, freeAllowanceFor, keyHashOf } from '../../lib/rpc-usage'
 import { checkCredits, rpcAccount, signIn, signOut } from '../../lib/rpc-account'
@@ -422,23 +422,8 @@ export function UnlockPanel() {
           const link = await linkSshKey(wallet, password, await pickSshKey(v.key || undefined))
           return `Linked ${link.label} to the SSH key ${link.key.comment || link.key.fingerprint}: while your ssh-agent holds that key, ethnym unlocks ${link.label} without its password. The password still works too.`
         }
-        const privateKey = await accountPrivateKey(wallet, password)
-        await ensureAgent()
-        const seconds = Number(v.for)
-        unwrap(
-          await agentRequest({
-            type: 'add',
-            address: wallet.address as `0x${string}`,
-            label: walletLabel(wallet),
-            privateKey,
-            lifetimeSeconds: seconds || null,
-            confirm: v.confirm === 'yes',
-          }),
-        )
-        const held = unwrap(await agentRequest({ type: 'status' })).keys?.find((k) => k.address.toLowerCase() === wallet.address.toLowerCase())
-        return held
-          ? unlockedText(walletLabel(wallet), held, 'Unlock it again with "Confirm each signature" on, to approve each one in a desktop dialog.')
-          : `Unlocked ${walletLabel(wallet)} for agents.`
+        const held = await unlockInAgent(wallet, password, { lifetimeSeconds: Number(v.for) || null, confirm: v.confirm === 'yes' })
+        return unlockedText(walletLabel(wallet), held, 'Unlock it again with "Confirm each signature" on, to approve each one in a desktop dialog.')
       })
     return (
       <Box flexDirection="column" gap={1}>

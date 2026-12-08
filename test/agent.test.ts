@@ -7,6 +7,7 @@ import { agentEnv, agentRequest, unwrap } from '../src/lib/agent/client'
 import { describeTransaction } from '../src/lib/agent/describe'
 import { isPrivateFolder, parseDuration } from '../src/lib/agent/protocol'
 import { serveAgent } from '../src/lib/agent/server'
+import { unlockInAgent } from '../src/lib/agent/unlock'
 import { envWithoutSecrets } from '../src/lib/password'
 import { walletSigner } from '../src/lib/signer'
 import { importSecretWallet, resolveWallet } from '../src/lib/wallets'
@@ -181,6 +182,20 @@ describe.skipIf(process.platform === 'win32')('ethnym agent', () => {
       expect(await agentRequest({ type: 'status' }, { socketPath: dir.path })).toBeUndefined()
     } finally {
       dir.done()
+    }
+  })
+
+  test('unlockInAgent hands the key to a running agent and says what it holds', async () => {
+    await importSecretWallet({ secret: ANVIL_PHRASE, name: 'Anvil', password: 'pw' })
+    const { wallet } = await resolveWallet()
+    await serveAgent()
+    try {
+      const key = await unlockInAgent(wallet, 'pw', { lifetimeSeconds: 600, confirm: true })
+      expect(key).toMatchObject({ address: ANVIL[0], label: 'Anvil', confirm: true })
+      expect(key.expiresAt).toBeGreaterThan(Date.now() + 590_000)
+      expect(await errorCode(unlockInAgent(wallet, 'wrong', { lifetimeSeconds: null, confirm: false }))).toBe('WRONG_PASSWORD')
+    } finally {
+      await agentRequest({ type: 'remove-all' })
     }
   })
 

@@ -1,12 +1,11 @@
 import { Cli, z } from 'incur'
 import { isPasskeyWallet, walletLabel } from '@/lib/wallet-meta'
-import { accountPrivateKey } from '../lib/account-key'
-import { agentRequest, ensureAgent, unwrap } from '../lib/agent/client'
+import { agentRequest, unwrap } from '../lib/agent/client'
 import { parseDuration } from '../lib/agent/protocol'
 import { serveAgent } from '../lib/agent/server'
+import { unlockInAgent } from '../lib/agent/unlock'
 import { WalletError } from '../lib/errors'
 import { readPassword } from '../lib/password'
-import { report } from '../lib/progress'
 import { listSshLinks, linkSshKey, pickSshKey, unlinkSshKey } from '../lib/ssh-link'
 import { listSshIdentities } from '../lib/ssh-agent'
 import { touchIdStatus } from '../lib/touchid'
@@ -53,30 +52,7 @@ export function registerUnlockCommands(cli: Cli.Cli) {
       }
       const label = walletLabel(wallet)
       const password = await readPassword(options, label, wallet)
-      const privateKey = await accountPrivateKey(wallet, password)
-      await ensureAgent()
-      report('Handing the key to the ethnym agent…')
-      // The agent this command just started: telling the person to unlock would
-      // ask for what they just did.
-      const stopped = () =>
-        new WalletError('AGENT_UNAVAILABLE', `The ethnym agent stopped before it took ${label}'s key, so nothing is unlocked`, {
-          retryable: true,
-          hint: '`ethnym agent status` shows whether an agent runs and what it holds. Unlocking again starts a new one.',
-        })
-      unwrap(
-        await agentRequest({
-          type: 'add',
-          address: wallet.address as `0x${string}`,
-          label,
-          privateKey,
-          lifetimeSeconds,
-          confirm: options.confirm ?? false,
-        }),
-        stopped,
-      )
-      const status = unwrap(await agentRequest({ type: 'status' }), stopped)
-      const key = status.keys?.find((k) => k.address.toLowerCase() === wallet.address.toLowerCase())
-      if (!key) throw new WalletError('AGENT_UNAVAILABLE', 'The agent dropped the key')
+      const key = await unlockInAgent(wallet, password, { lifetimeSeconds, confirm: options.confirm ?? false })
       return said(keyOut(key), {
         text: unlockedText(label, key, 'Unlock with --confirm to approve each one in a desktop dialog.'),
         next: [
