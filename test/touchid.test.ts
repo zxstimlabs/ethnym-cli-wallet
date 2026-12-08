@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import cli from '../src/cli'
 import { confirmWithTouchId, touchIdReason } from '../src/lib/agent/confirm'
@@ -252,4 +252,28 @@ test.if(process.platform === 'darwin' && existsSync(app))('the helper app runs a
   const plist = readFileSync(join(app, 'Contents/Info.plist'), 'utf8')
   expect(plist).toContain('<key>CFBundleName</key><string>ETHnym</string>')
   expect(existsSync(join(app, 'Contents/Resources/AppIcon.icns'))).toBe(true)
+})
+
+// A compiled binary writes its embedded helper to ~/.ethnym/ETHnym.app. A
+// stand-in that answers capabilities without any prompt, as embedded files.
+const standIn = (bits: number) => `#!/bin/sh\necho '{"code":${R.OK},"bits":${bits}}'\n`
+test.if(process.platform === 'darwin')('the embedded helper is checked before every run, so a swapped one never runs', async () => {
+  const { setHelperFiles, touchIdHelper } = await import('../src/lib/touchid-helper')
+  const { ethnymHome } = await import('../src/lib/store')
+  const source = join(ethnymHome(), '..', 'embedded')
+  mkdirSync(source, { recursive: true })
+  writeFileSync(join(source, 'helper'), standIn(3))
+  writeFileSync(join(source, 'Info.plist'), '<plist/>')
+  setHelperFiles({ files: { 'Contents/MacOS/ethnym-touchid': join(source, 'helper'), 'Contents/Info.plist': join(source, 'Info.plist') } })
+  try {
+    const helper = touchIdHelper()!
+    expect(await helper.capabilities()).toBe(3)
+    // Something running as this user swaps the installed helper while ethnym runs.
+    const installed = join(ethnymHome(), 'ETHnym.app', 'Contents/MacOS/ethnym-touchid')
+    writeFileSync(installed, standIn(7))
+    expect(await helper.capabilities()).toBe(3)
+    expect(readFileSync(installed, 'utf8')).toBe(standIn(3))
+  } finally {
+    setHelperFiles(null)
+  }
 })

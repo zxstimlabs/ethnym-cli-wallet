@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fromBase64, toBase64 } from '@/lib/crypto'
 import { ensureHome, ethnymHome } from './store'
 import { TOUCHID_RESULT, type TouchIdBackend } from './touchid'
-import helper from './touchid-helper-files'
+import embedded, { type TouchIdHelperFiles } from './touchid-helper-files'
 
 // ETHnym.app, the Touch ID helper (native/macos/touchid.swift). macOS puts the
 // asking app's name and icon on a Touch ID prompt, and finds them from the
@@ -15,17 +15,29 @@ import helper from './touchid-helper-files'
 
 const EXECUTABLE = 'Contents/MacOS/ethnym-touchid'
 
-let installed: Promise<string> | undefined
+let helper: TouchIdHelperFiles = embedded
 
-/** The bundle's path, written out first if it's embedded. */
+/** For tests: helper files in place of the build's (a stand-in that never shows a prompt). null puts the build's back. */
+export function setHelperFiles(files: TouchIdHelperFiles | null): void {
+  helper = files ?? embedded
+}
+
+// One install at a time: two at once in one process would share a temp folder.
+let installing: Promise<unknown> = Promise.resolve()
+
+/**
+ * The bundle's path, written out first if it's embedded. Compared with the
+ * embedded files before every run, not once per process: the agent runs for
+ * hours, and anything running as this user can write ~/.ethnym/ETHnym.app.
+ * That narrows the window for a swapped helper; it doesn't close it.
+ */
 function appPath(): Promise<string> | undefined {
   if (!helper) return undefined
   if ('app' in helper) return Promise.resolve(helper.app)
-  installed ??= installApp(helper.files).catch((error) => {
-    installed = undefined
-    throw error
-  })
-  return installed
+  const { files } = helper
+  const app = installing.then(() => installApp(files))
+  installing = app.catch(() => undefined)
+  return app
 }
 
 async function installApp(files: Record<string, string>): Promise<string> {
