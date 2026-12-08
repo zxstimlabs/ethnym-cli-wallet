@@ -6,13 +6,23 @@ import { WalletError } from '../errors'
 import { report } from '../progress'
 import { agentRequest, ensureAgent, unwrap } from './client'
 import { CONFIRM_TIMEOUT_SECONDS } from './confirm'
-import type { AgentKey } from './protocol'
+import { type AgentKey, lifetimeText } from './protocol'
 
 export type UnlockOptions = {
   /** How long the agent keeps the key, or null until `ethnym lock`. */
   lifetimeSeconds: number | null
   /** Ask at the desktop before each signature. */
   confirm: boolean
+}
+
+/**
+ * What an unlock grants, for its Touch ID prompt ("ETHnym is trying to …"): the
+ * same "unlock Main" for one signature and for agents signing without asking
+ * until locked would let one stand in for the other.
+ */
+export function unlockPurpose(label: string, { lifetimeSeconds, confirm }: UnlockOptions): string {
+  const until = lifetimeSeconds === null ? 'until you lock it' : `for ${lifetimeText(lifetimeSeconds)}`
+  return `let agents sign with ${label} ${until}, ${confirm ? 'asking you before each signature' : 'without asking you before each signature'}`
 }
 
 /**

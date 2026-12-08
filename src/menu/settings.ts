@@ -5,7 +5,7 @@ import { isPasskeyWallet, walletLabel } from '@/lib/wallet-meta'
 import { agentRequest } from '../lib/agent/client'
 import { type BackupCounts, backupFileName, createBackup, createPlainBackup, isPlainBackup, openBackup, openPlainBackup, restoreBackup } from '../lib/backup'
 import { ANSWER_TEXT, previewConfirmDialog } from '../lib/agent/preview'
-import { unlockInAgent } from '../lib/agent/unlock'
+import { unlockInAgent, unlockPurpose } from '../lib/agent/unlock'
 import { chainNames, chains, defaultRpcUrl, paidRpcUrl } from '../lib/chains'
 import { WalletError } from '../lib/errors'
 import { creditsSeen, describeCredits, describeFreeAllowance, freeAllowanceFor, keyHashOf } from '../lib/rpc-usage'
@@ -430,8 +430,9 @@ async function unlockMenu(state: MenuState) {
     { value: null, label: 'Until I lock it' },
   ])
   const confirm = await yes('Confirm each signature in a desktop dialog?', true)
-  const password = await walletPassword(wallet)
-  const key = await run(`Unlocking ${walletLabel(wallet)}…`, () => unlockInAgent(wallet, password, { lifetimeSeconds: lifetime, confirm }), () => 'Unlocked')
+  const unlock = { lifetimeSeconds: lifetime, confirm }
+  const password = await walletPassword(wallet, { purpose: unlockPurpose(walletLabel(wallet), unlock) })
+  const key = await run(`Unlocking ${walletLabel(wallet)}…`, () => unlockInAgent(wallet, password, unlock), () => 'Unlocked')
   p.log.success(unlockedText(walletLabel(wallet), key, 'Unlock it again and choose to confirm, to approve each one in a desktop dialog.'))
 }
 

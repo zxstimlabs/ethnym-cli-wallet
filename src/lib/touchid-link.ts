@@ -152,16 +152,18 @@ export async function hasTouchIdLink(wallet: Wallet): Promise<boolean> {
 
 /**
  * The wallet's password through Touch ID, or undefined when it has no link.
+ * The prompt says ETHnym is trying to `purpose`: "unlock Main" unless the
+ * caller says what the password is for (unlockPurpose, for an unlock).
  * Throws TOUCHID_CANCELLED, TOUCHID_TIMEOUT, TOUCHID_UNAVAILABLE or
  * TOUCHID_LINK_BROKEN when Touch ID doesn't give it, so the caller can ask
  * for the password instead.
  */
-export async function passwordFromTouchId(wallet: Wallet): Promise<string | undefined> {
+export async function passwordFromTouchId(wallet: Wallet, purpose?: string): Promise<string | undefined> {
   const link = await findLink(wallet)
   if (!link) return undefined
   const label = walletLabel(wallet)
   report(`Waiting for Touch ID to unlock ${label}…`)
-  const secret = await touchIdAgree(fromBase64(link.key), fromBase64(link.peer), { allowPassword: link.allowMacPassword, reason: `unlock ${label}` })
+  const secret = await touchIdAgree(fromBase64(link.key), fromBase64(link.peer), { allowPassword: link.allowMacPassword, reason: purpose ?? `unlock ${label}` })
   try {
     const plain = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: fromBase64(link.iv), additionalData: new TextEncoder().encode(link.keystore) },

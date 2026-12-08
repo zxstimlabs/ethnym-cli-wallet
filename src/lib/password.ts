@@ -48,8 +48,9 @@ export const NOT_INTERACTIVE_HINT =
  * then the wallet's linked ssh-agent key (`ethnym ssh link`), then its Touch ID
  * link (`ethnym touchid link`), then a prompt when a person is at the terminal.
  * Fails with PASSWORD_REQUIRED otherwise, so agents never hang waiting for input.
+ * `purpose` is what the Touch ID prompt says it's for (passwordFromTouchId).
  */
-export async function readPassword(source: PasswordSource, label: string, wallet?: Wallet): Promise<string> {
+export async function readPassword(source: PasswordSource, label: string, wallet?: Wallet, purpose?: string): Promise<string> {
   if (source.passwordFile) return passwordFromFile(source.passwordFile)
   const fromEnv = process.env[source.envVar ?? 'ETHNYM_PASSWORD']
   if (fromEnv) return fromEnv
@@ -58,7 +59,7 @@ export async function readPassword(source: PasswordSource, label: string, wallet
     const fromSsh = await passwordFromSshAgent(wallet)
     if (fromSsh !== undefined) return fromSsh
     try {
-      const fromTouchId = await passwordFromTouchId(wallet)
+      const fromTouchId = await passwordFromTouchId(wallet, purpose)
       if (fromTouchId !== undefined) return fromTouchId
     } catch (error) {
       // Cancelled, timed out or unavailable: someone at the terminal can type the password instead.

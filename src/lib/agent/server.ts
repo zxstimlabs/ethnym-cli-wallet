@@ -12,7 +12,7 @@ import { batchFromJson, batchProblems, signBatchWith } from '../batch'
 import { authorizationProblems, delegationProblems, signAuthorizationWith, signDelegationWith, unsignedDelegation } from '../delegates'
 import { withClearSigning } from '../clear-signing'
 import { approvalProblems, describeAuthorization, describeBatchToSign, describeSafeTx, describeTransaction } from './describe'
-import { type AgentKey, type AgentRequest, type AgentResponse, agentSocketPath, secureSocketDir, validLifetime } from './protocol'
+import { type AgentKey, type AgentRequest, type AgentResponse, agentSocketPath, lifetimeText, secureSocketDir, validLifetime } from './protocol'
 
 /** What the agent answers when it won't do something. */
 type Refusal = Extract<AgentResponse, { ok: false }>
@@ -345,12 +345,6 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
     server.listen(socketPath, () => resolve())
   })
   return server
-}
-
-/** "90 minutes", "2 hours", "1 day". */
-function lifetimeText(seconds: number): string {
-  const [n, unit] = seconds % 86_400 === 0 ? [seconds / 86_400, 'day'] : seconds % 3600 === 0 ? [seconds / 3600, 'hour'] : seconds % 60 === 0 ? [seconds / 60, 'minute'] : [seconds, 'second']
-  return `${n} ${unit}${n === 1 ? '' : 's'}`
 }
 
 /** For tests: the address type the agent keys by. */

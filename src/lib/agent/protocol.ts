@@ -170,6 +170,12 @@ export function parseDuration(input: string): number | null {
   return seconds
 }
 
+/** "90 minutes", "2 hours", "1 day". */
+export function lifetimeText(seconds: number): string {
+  const [n, unit] = seconds % 86_400 === 0 ? [seconds / 86_400, 'day'] : seconds % 3600 === 0 ? [seconds / 3600, 'hour'] : seconds % 60 === 0 ? [seconds / 60, 'minute'] : [seconds, 'second']
+  return `${n} ${unit}${n === 1 ? '' : 's'}`
+}
+
 /** The longest an unlock can be timed: a year. Longer is 0, until `ethnym lock`. */
 export const MAX_LIFETIME_SECONDS = 365 * 86_400
 

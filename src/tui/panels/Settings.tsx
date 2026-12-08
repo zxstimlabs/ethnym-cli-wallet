@@ -5,7 +5,7 @@ import type { Wallet } from '@/types/wallet'
 import { isPasskeyWallet, needsPassword, walletLabel } from '@/lib/wallet-meta'
 import { agentRequest } from '../../lib/agent/client'
 import type { AgentKey } from '../../lib/agent/protocol'
-import { unlockInAgent } from '../../lib/agent/unlock'
+import { unlockInAgent, unlockPurpose } from '../../lib/agent/unlock'
 import { chainNames, chains, defaultRpcUrl } from '../../lib/chains'
 import { creditsSeen, describeCredits, describeFreeAllowance, freeAllowanceFor, keyHashOf } from '../../lib/rpc-usage'
 import { checkCredits, rpcAccount, signIn, signOut } from '../../lib/rpc-account'
@@ -413,7 +413,9 @@ export function UnlockPanel() {
     ]
     const submit = (v: FormValues) =>
       act(mode === 'link' ? 'Linking to your SSH key…' : mode === 'touchid' ? 'Linking to Touch ID…' : `Unlocking ${walletLabel(wallet)}…`, async () => {
-        const password = !needsPassword(wallet) ? '' : asks ? await passwordFor(wallet, v.password, undefined) : (known ?? '')
+        const unlock = { lifetimeSeconds: Number(v.for) || null, confirm: v.confirm === 'yes' }
+        const purpose = mode === 'unlock' ? unlockPurpose(walletLabel(wallet), unlock) : undefined
+        const password = !needsPassword(wallet) ? '' : asks ? await passwordFor(wallet, v.password, undefined, purpose) : (known ?? '')
         if (mode === 'touchid') {
           const link = await linkTouchId(wallet, password, { allowMacPassword: v.mac === 'yes' })
           return `Linked ${link.label} to Touch ID: from now on a finger unlocks it on this Mac. The password still works too.`
@@ -422,7 +424,7 @@ export function UnlockPanel() {
           const link = await linkSshKey(wallet, password, await pickSshKey(v.key || undefined))
           return `Linked ${link.label} to the SSH key ${link.key.comment || link.key.fingerprint}: while your ssh-agent holds that key, ethnym unlocks ${link.label} without its password. The password still works too.`
         }
-        const held = await unlockInAgent(wallet, password, { lifetimeSeconds: Number(v.for) || null, confirm: v.confirm === 'yes' })
+        const held = await unlockInAgent(wallet, password, unlock)
         return unlockedText(walletLabel(wallet), held, 'Unlock it again with "Confirm each signature" on, to approve each one in a desktop dialog.')
       })
     return (

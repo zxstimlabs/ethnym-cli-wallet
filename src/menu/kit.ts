@@ -76,13 +76,13 @@ export async function newPassword(what: string): Promise<string> {
  * Touch ID when the wallet is linked, or typed. Touch ID failing falls back to
  * typing. With `always`, it's typed, to confirm something sensitive.
  */
-export async function walletPassword(wallet: Wallet, { always = false } = {}): Promise<string> {
+export async function walletPassword(wallet: Wallet, { always = false, purpose }: { always?: boolean; purpose?: string } = {}): Promise<string> {
   if (!always) {
     const known = await knownPassword(wallet)
     if (known !== undefined) return known
     if (await hasTouchIdLink(wallet)) {
       try {
-        const viaTouchId = await run(`Waiting for Touch ID to unlock ${walletLabel(wallet)}…`, () => passwordFromTouchId(wallet), () => 'Unlocked with Touch ID')
+        const viaTouchId = await run(`Waiting for Touch ID to unlock ${walletLabel(wallet)}…`, () => passwordFromTouchId(wallet, purpose), () => 'Unlocked with Touch ID')
         if (viaTouchId !== undefined) return viaTouchId
       } catch (error) {
         // The spinner said why. Type it instead.

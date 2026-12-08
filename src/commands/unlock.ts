@@ -3,7 +3,7 @@ import { isPasskeyWallet, walletLabel } from '@/lib/wallet-meta'
 import { agentRequest, unwrap } from '../lib/agent/client'
 import { parseDuration } from '../lib/agent/protocol'
 import { serveAgent } from '../lib/agent/server'
-import { unlockInAgent } from '../lib/agent/unlock'
+import { unlockInAgent, unlockPurpose } from '../lib/agent/unlock'
 import { WalletError } from '../lib/errors'
 import { readPassword } from '../lib/password'
 import { listSshLinks, linkSshKey, pickSshKey, unlinkSshKey } from '../lib/ssh-link'
@@ -51,8 +51,9 @@ export function registerUnlockCommands(cli: Cli.Cli) {
         throw new WalletError('PASSKEY_UNSUPPORTED', 'Passkey wallets only unlock in the web wallet')
       }
       const label = walletLabel(wallet)
-      const password = await readPassword(options, label, wallet)
-      const key = await unlockInAgent(wallet, password, { lifetimeSeconds, confirm: options.confirm ?? false })
+      const unlock = { lifetimeSeconds, confirm: options.confirm ?? false }
+      const password = await readPassword(options, label, wallet, unlockPurpose(label, unlock))
+      const key = await unlockInAgent(wallet, password, unlock)
       return said(keyOut(key), {
         text: unlockedText(label, key, 'Unlock with --confirm to approve each one in a desktop dialog.'),
         next: [

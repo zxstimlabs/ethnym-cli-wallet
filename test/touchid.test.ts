@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import cli from '../src/cli'
 import { confirmWithTouchId, touchIdReason } from '../src/lib/agent/confirm'
 import { readPassword } from '../src/lib/password'
+import { unlockPurpose } from '../src/lib/agent/unlock'
 import { setConfirmPrefs } from '../src/lib/settings-store'
 import { signsWithoutPassword } from '../src/lib/signer'
 import { readStore } from '../src/lib/store'
@@ -93,6 +94,19 @@ describe('Touch ID status', () => {
 })
 
 describe('Touch ID links', () => {
+  test("an unlock's prompt says what it grants: for how long, and whether each signature is asked", async () => {
+    const wallet = await anvil()
+    await linkTouchId(wallet, 'pw')
+    const forAgents = unlockPurpose('Anvil', { lifetimeSeconds: null, confirm: false })
+    expect(forAgents).toBe('let agents sign with Anvil until you lock it, without asking you before each signature')
+    expect(await readPassword({}, 'Anvil', wallet, forAgents)).toBe('pw')
+    expect(enclave.reasons.at(-1)).toBe(forAgents)
+    expect(unlockPurpose('Anvil', { lifetimeSeconds: 1800, confirm: true })).toBe('let agents sign with Anvil for 30 minutes, asking you before each signature')
+    // Anything else, one signature say, still reads "unlock".
+    await readPassword({}, 'Anvil', wallet)
+    expect(enclave.reasons.at(-1)).toBe('unlock Anvil')
+  })
+
   test('linking checks the password, asks for a finger once, and then a finger opens every account', async () => {
     const wallet = await anvil()
     await expect(linkTouchId(wallet, 'wrong')).rejects.toMatchObject({ code: 'WRONG_PASSWORD' })

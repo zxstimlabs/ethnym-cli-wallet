@@ -25,11 +25,14 @@ export async function knownPassword(wallet: Wallet): Promise<string | undefined>
 /** Added to a password field's label when leaving it blank asks Touch ID. */
 export const BLANK_FOR_TOUCH_ID = ' (blank: Touch ID)'
 
-/** What a password form submitted: the typed password, the known one, or Touch ID's when the field was left blank. */
-export async function passwordFor(wallet: Wallet, typed: string | undefined, known: string | undefined): Promise<string> {
+/**
+ * What a password form submitted: the typed password, the known one, or Touch
+ * ID's when the field was left blank, its prompt saying `purpose`.
+ */
+export async function passwordFor(wallet: Wallet, typed: string | undefined, known: string | undefined, purpose?: string): Promise<string> {
   if (typed) return typed
   if (known !== undefined) return known
-  const viaTouchId = await passwordFromTouchId(wallet)
+  const viaTouchId = await passwordFromTouchId(wallet, purpose)
   if (viaTouchId === undefined) throw new WalletError('PASSWORD_REQUIRED', 'Type the password')
   return viaTouchId
 }
