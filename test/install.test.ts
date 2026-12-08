@@ -169,6 +169,17 @@ describe.skipIf(process.platform === 'win32')('install/cli.sh', () => {
     expect(args).toContain('--source-ref refs/tags/v9.9.9')
     expect(args).toContain('--deny-self-hosted-runners')
 
+    // A gh too old to take --source-ref is skipped with a note, and never asked to verify.
+    rmSync(join(dir, 'gh-args'))
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\n[ "$1" = --version ] && { echo "gh version 2.64.0 (2025-01-01)"; exit 0; }\n[ "$1" = auth ] && exit 0\necho "$@" > "${dir}/gh-args"\nexit 1\n`)
+    const old = install()
+    expect(old.code).toBe(0)
+    expect(old.out).toContain('the GitHub CLI here (gh 2.64.0) is too old to check the build provenance, so that check was skipped')
+    expect(existsSync(join(dir, 'gh-args'))).toBe(false)
+    const oldStrict = install([], { ETHNYM_VERIFY: 'strict' })
+    expect(oldStrict.code).not.toBe(0)
+    expect(oldStrict.err).toContain('needs GitHub CLI 2.68.0 or later')
+
     // And one that does.
     writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 0\n')
     const verified = install([], { ETHNYM_VERIFY: 'strict' })

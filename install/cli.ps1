@@ -30,6 +30,10 @@ function Install-Ethnym {
 
   $repo = 'zxstimlabs/ethnym-cli-wallet'
   $workflow = "$repo/.github/workflows/release.yml"
+  # The first gh whose `attestation verify` takes --source-ref. An older one
+  # refuses the flag, which looked like a download that failed the check.
+  # src/lib/update.ts (GH_MIN_VERSION) and cli.sh check the same.
+  $ghMin = [version]'2.68.0'
   $asset = 'ethnym-windows-x64.exe'
 
   $tag = if ($env:ETHNYM_VERSION) { $env:ETHNYM_VERSION } else { 'latest' }
@@ -62,7 +66,16 @@ function Install-Ethnym {
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     $ghReady = $false
     if ($gh) { & gh auth status *> $null; $ghReady = ($LASTEXITCODE -eq 0) }
+    # A version gh doesn't report is tried: if it can't check, that fails safe.
+    $ghVersion = $null
     if ($ghReady) {
+      $found = [regex]::Match((& gh --version | Out-String), 'gh version (\d+\.\d+\.\d+)')
+      if ($found.Success) { $ghVersion = [version]$found.Groups[1].Value }
+    }
+    if ($ghVersion -and $ghVersion -lt $ghMin) {
+      if ($env:ETHNYM_VERIFY -eq 'strict') { throw "ethnym install: ETHNYM_VERIFY=strict needs GitHub CLI $ghMin or later to check the build provenance, and this one is $ghVersion. Update gh." }
+      Write-Host "Provenance not checked: the GitHub CLI here (gh $ghVersion) is too old to check the build provenance, so that check was skipped. Update gh to $ghMin or later to check it."
+    } elseif ($ghReady) {
       & gh attestation verify (Join-Path $tmp $asset) --repo $repo --signer-workflow $workflow --source-ref "refs/tags/$tag" --deny-self-hosted-runners *> $null
       if ($LASTEXITCODE -ne 0) { throw "ethnym install: the build provenance didn't check out: $asset may not come from $repo's release workflow. Nothing was installed." }
       Write-Host "Provenance OK: built by $workflow from $tag."

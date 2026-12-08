@@ -11,6 +11,7 @@ import {
   availableUpdate,
   checkForUpdate,
   currentInstall,
+  ghTooOld,
   installUpdate,
   isNewer,
   latestRelease,
@@ -153,12 +154,23 @@ describe('checking', () => {
   })
 })
 
+test('gh below 2.68.0, the first whose attestation verify takes --source-ref, is too old', () => {
+  expect(['2.64.0', '2.67.9', '1.99.0'].map(ghTooOld)).toEqual([true, true, true])
+  expect(['2.68.0', '2.68.1', '2.105.0', '3.0.0'].map(ghTooOld)).toEqual([false, false, false, false])
+})
+
 describe.skipIf(!unix)('installing', () => {
   test('checks the download, runs it, and swaps it in', async () => {
     const target = installedBinary()
     const check = await checkForUpdate()
     const done = await installUpdate(check.latest!, { target })
-    expect(done).toEqual({ from: VERSION, to: '9.9.9', path: target, provenance: 'not-checked' })
+    expect(done).toEqual({
+      from: VERSION,
+      to: '9.9.9',
+      path: target,
+      provenance: 'not-checked',
+      provenanceNote: 'Provenance not checked: install the GitHub CLI (gh) and log in to check it.',
+    })
     expect(readFileSync(target, 'utf8')).toBe(release.binary)
     expect(statSync(target).mode & 0o777).toBe(0o755)
     expect(checked).toHaveLength(1)
@@ -194,7 +206,24 @@ describe.skipIf(!unix)('installing', () => {
     await expect(installUpdate(check.latest!, { target })).rejects.toThrow('not from the release workflow')
     expect(readFileSync(target, 'utf8')).toBe(script('echo 0.0.1'))
     setProvenanceCheck(async () => 'verified')
-    expect((await installUpdate(check.latest!, { target, strict: true })).provenance).toBe('verified')
+    expect(await installUpdate(check.latest!, { target, strict: true })).toMatchObject({ provenance: 'verified', provenanceNote: null })
+  })
+
+  test('a GitHub CLI too old to check is skipped with a note, not taken for a failed check', async () => {
+    const target = installedBinary()
+    const check = await checkForUpdate()
+    setProvenanceCheck(async () => ({ ghTooOld: '2.64.0' }))
+    const done = await installUpdate(check.latest!, { target })
+    expect(done.provenance).toBe('not-checked')
+    expect(done.provenanceNote).toBe(
+      'Provenance not checked: the GitHub CLI here (gh 2.64.0) is too old to check the build provenance, so that check was skipped. Update gh to 2.68.0 or later to check it.',
+    )
+    expect(readFileSync(target, 'utf8')).toBe(release.binary)
+    // Strict still refuses: it asked for the check.
+    await expect(installUpdate(check.latest!, { target: installedBinary(), strict: true })).rejects.toMatchObject({
+      code: 'UPDATE_FAILED',
+      message: 'ETHNYM_VERIFY=strict needs GitHub CLI 2.68.0 or later to check the build provenance, and this one is 2.64.0',
+    })
   })
 
   test("a build that doesn't start, or says another version, changes nothing", async () => {

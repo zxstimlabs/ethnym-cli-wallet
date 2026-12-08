@@ -29,6 +29,10 @@ set -eu
 
 REPO="zxstimlabs/ethnym-cli-wallet"
 WORKFLOW="$REPO/.github/workflows/release.yml"
+# The first gh whose `attestation verify` takes --source-ref. An older one
+# refuses the flag, which looked like a download that failed the check.
+# src/lib/update.ts (GH_MIN_VERSION) and cli.ps1 check the same.
+GH_MIN=2.68.0
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -45,6 +49,19 @@ download() {
   else
     fail "needs curl or wget"
   fi
+}
+
+# The version `gh --version` reports (2.64.0), or nothing when it doesn't say.
+gh_version() {
+  gh --version 2> /dev/null | sed -n 's/^gh version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1
+}
+
+# Whether a gh version is below GH_MIN (2.68.0).
+gh_too_old() {
+  major=${1%%.*}
+  rest=${1#*.}
+  minor=${rest%%.*}
+  [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 68 ]; }
 }
 
 # The tag of the latest release, from where github.com redirects /releases/latest.
@@ -125,7 +142,19 @@ main() {
   [ "$actual" = "$expected" ] || fail "checksum mismatch for $asset: expected $expected, got $actual. Nothing was installed."
   say "Checksum OK."
 
+  gh_ready=""
+  gh_v=""
   if command -v gh > /dev/null 2>&1 && gh auth status > /dev/null 2>&1; then
+    gh_ready=1
+    # A version gh doesn't report is tried: if it can't check, that fails safe.
+    gh_v=$(gh_version)
+  fi
+  if [ -n "$gh_v" ] && gh_too_old "$gh_v"; then
+    if [ "${ETHNYM_VERIFY:-}" = strict ]; then
+      fail "ETHNYM_VERIFY=strict needs GitHub CLI $GH_MIN or later to check the build provenance, and this one is $gh_v. Update gh."
+    fi
+    say "Provenance not checked: the GitHub CLI here (gh $gh_v) is too old to check the build provenance, so that check was skipped. Update gh to $GH_MIN or later to check it."
+  elif [ -n "$gh_ready" ]; then
     if gh attestation verify "$tmp/$asset" --repo "$REPO" --signer-workflow "$WORKFLOW" --source-ref "refs/tags/$tag" \
       --deny-self-hosted-runners > /dev/null 2>&1; then
       say "Provenance OK: built by $WORKFLOW from $tag."

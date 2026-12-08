@@ -55,7 +55,7 @@ export function UpdatePanel() {
             tone: 'ok',
             text: [
               `Updated to ${done.to}. Quit (q) and start ethnym again to use it.`,
-              done.provenance === 'verified' ? 'Provenance verified with gh.' : 'Provenance not checked: install the GitHub CLI (gh) and log in to check it.',
+              done.provenanceNote ?? 'Provenance verified with gh.',
               done.agentRunning ? 'The ethnym agent still runs the old version until it stops (ethnym lock --all).' : '',
             ]
               .filter(Boolean)
