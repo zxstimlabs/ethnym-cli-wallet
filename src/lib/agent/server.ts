@@ -6,13 +6,16 @@ import { addLog } from '../logs'
 import { WalletError } from '../errors'
 import { type ConfirmPrefs, confirmPrefs } from '../settings-store'
 import { agentRequest } from './client'
-import { type ConfirmAnswer, CONFIRM_TIMEOUT_SECONDS, confirmOnDesktop } from './confirm'
+import { type ConfirmAnswer, CONFIRM_TIMEOUT_SECONDS, confirmOnDesktop, type ConfirmVerb, SIGN } from './confirm'
 import { safeTxFromJson, safeTxTypedData } from '../safe/safe-tx'
 import { batchFromJson, batchProblems, signBatchWith } from '../batch'
 import { authorizationProblems, delegationProblems, signAuthorizationWith, signDelegationWith, unsignedDelegation } from '../delegates'
 import { withClearSigning } from '../clear-signing'
 import { approvalProblems, describeAuthorization, describeBatchToSign, describeSafeTx, describeTransaction } from './describe'
 import { type AgentKey, type AgentRequest, type AgentResponse, agentSocketPath, secureSocketDir, validLifetime } from './protocol'
+
+/** What the agent answers when it won't do something. */
+type Refusal = Extract<AgentResponse, { ok: false }>
 
 type HeldKey = AgentKey & {
   key: Uint8Array
@@ -27,8 +30,8 @@ type HeldKey = AgentKey & {
 
 export type AgentOptions = {
   socketPath?: string
-  /** Shows a confirmation, the way `prefs` says; tests replace the desktop dialog. */
-  confirm?: (title: string, lines: string[], prefs: ConfirmPrefs) => Promise<ConfirmAnswer>
+  /** Shows a confirmation, the way `prefs` says, asking for `verb`; tests replace the desktop dialog. */
+  confirm?: (title: string, lines: string[], prefs: ConfirmPrefs, verb: ConfirmVerb) => Promise<ConfirmAnswer>
   /** Called when the last key is gone and the agent stops. */
   onIdle?: () => void
   /** How long a fresh agent waits for its first key before stopping. */
@@ -87,13 +90,39 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
           key.fill(0)
           return { ok: false, code: 'INVALID_SECRET', message: "The key doesn't match the address" }
         }
+        const asks = request.confirm
+        // Unlocking again replaces the key. When that would stop asking before
+        // each signature, the person at the desktop decides: otherwise anything
+        // that can unlock it could quietly turn --confirm off.
+        const existing = keys.get(address.toLowerCase())
+        if (existing?.confirm && !asks) {
+          const lifetime = request.lifetimeSeconds === null ? 'until you lock it' : `for ${lifetimeText(request.lifetimeSeconds)}`
+          const refused = await askAtDesktop(
+            existing,
+            'ethnym: stop asking before each signature?',
+            [
+              `Account: ${existing.label}`,
+              `       ${existing.address}`,
+              'It is unlocked, and asks you before each signature.',
+              'It is being unlocked again without --confirm.',
+              `Allow, and agents sign with it without asking you, ${lifetime}.`,
+            ],
+            { button: 'Allow', touchId: `stop asking before each signature from ${existing.label}` },
+            // Enter never allows this one.
+            { ...existing.prefs, defaultButton: 'deny' },
+          )
+          if (refused) {
+            key.fill(0)
+            return { ...refused, message: `${refused.message}. ${existing.label} stays unlocked, asking before each signature` }
+          }
+        }
         const prefs = await confirmPrefs()
         forget(address, { replacing: true })
         const held: HeldKey = {
           address,
           label: request.label,
           expiresAt: request.lifetimeSeconds !== null ? Date.now() + request.lifetimeSeconds * 1000 : null,
-          confirm: request.confirm,
+          confirm: asks,
           key,
           prefs,
         }
@@ -216,9 +245,13 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
     }
   }
 
-  /** Asks at the desktop, one dialog at a time. Undefined when approved; otherwise the refusal to send back. */
-  async function askAtDesktop(held: HeldKey, title: string, lines: string[]): Promise<AgentResponse | undefined> {
-    const approved = confirmQueue.then(() => confirm(title, lines, held.prefs))
+  /**
+   * Asks at the desktop about `held`, one dialog at a time: to sign, unless
+   * `verb` says otherwise, the way the key was unlocked to ask, unless `prefs`
+   * says otherwise. Undefined when approved; otherwise the refusal to send back.
+   */
+  async function askAtDesktop(held: HeldKey, title: string, lines: string[], verb: ConfirmVerb = SIGN, prefs: ConfirmPrefs = held.prefs): Promise<Refusal | undefined> {
+    const approved = confirmQueue.then(() => confirm(title, lines, prefs, verb))
     confirmQueue = approved.catch(() => undefined)
     let answer: ConfirmAnswer
     try {

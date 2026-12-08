@@ -10,6 +10,8 @@ import { serveAgent } from '../src/lib/agent/server'
 import { unlockInAgent } from '../src/lib/agent/unlock'
 import { envWithoutSecrets } from '../src/lib/password'
 import { type ConfirmPrefs, setConfirmPrefs } from '../src/lib/settings-store'
+import type { ConfirmVerb } from '../src/lib/agent/confirm'
+import { stringContaining } from './matchers'
 import { walletSigner } from '../src/lib/signer'
 import { importSecretWallet, resolveWallet } from '../src/lib/wallets'
 import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, errorCode, useTempHome, VITALIK } from './helpers'
@@ -163,6 +165,50 @@ describe.skipIf(process.platform === 'win32')('ethnym agent', () => {
       expect(unwrap(await ask(sign)).signed).toStartWith('0x02')
       expect(asked[0]).toContain('Send 0.5 ETH')
       expect(asked[0]).toContain(`To: ${VITALIK}`)
+      unwrap(await ask({ type: 'remove-all' }))
+    } finally {
+      dir.done()
+    }
+  })
+
+  test('unlocking again without confirm asks at the desktop first, with Enter on Deny', async () => {
+    const dir = socketDir()
+    const asked: { title: string; lines: string[]; prefs: ConfirmPrefs; verb: ConfirmVerb }[] = []
+    let answer: 'sign' | 'deny' | 'timeout' = 'deny'
+    await setConfirmPrefs({ defaultButton: 'sign', style: 'dialog' })
+    await serveAgent({
+      socketPath: dir.path,
+      confirm: async (title, lines, prefs, verb) => {
+        asked.push({ title, lines, prefs, verb })
+        return answer
+      },
+    })
+    const ask = (request: Parameters<typeof agentRequest>[0]) => agentRequest(request, { socketPath: dir.path })
+    const add = (confirm: boolean) =>
+      ask({ type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: null, confirm })
+    try {
+      unwrap(await add(true))
+      // Refused: it keeps asking before each signature.
+      expect(await add(false)).toMatchObject({ ok: false, code: 'CONFIRM_DENIED', message: stringContaining('Key stays unlocked, asking before each signature') })
+      expect(unwrap(await ask({ type: 'status' })).keys).toEqual([{ address: ANVIL[1], label: 'Key', expiresAt: null, confirm: true }])
+      expect(asked).toHaveLength(1)
+      expect(asked[0]).toMatchObject({
+        title: 'ethnym: stop asking before each signature?',
+        prefs: { defaultButton: 'deny', style: 'dialog' },
+        verb: { button: 'Allow', touchId: 'stop asking before each signature from Key' },
+      })
+      expect(asked[0]!.lines).toContain(`       ${ANVIL[1]}`)
+      expect(asked[0]!.lines).toContain('Allow, and agents sign with it without asking you, until you lock it.')
+      answer = 'timeout'
+      expect(await add(false)).toMatchObject({ ok: false, code: 'CONFIRM_TIMEOUT' })
+      // Allowed: unlocked without asking.
+      answer = 'sign'
+      unwrap(await add(false))
+      expect(unwrap(await ask({ type: 'status' })).keys).toEqual([{ address: ANVIL[1], label: 'Key', expiresAt: null, confirm: false }])
+      // Adding confirm back, or unlocking again without it, asks nothing.
+      unwrap(await add(false))
+      unwrap(await add(true))
+      expect(asked).toHaveLength(3)
       unwrap(await ask({ type: 'remove-all' }))
     } finally {
       dir.done()
@@ -333,4 +379,7 @@ test('the confirmation dialog: deny or sign by default, as a dialog or an alert'
   expect(quick).toStartWith('display alert "t" message "Say \\"hi\\"" as critical')
   // Esc still denies; only enter changes.
   expect(quick).toContain('default button "Sign" cancel button "Deny"')
+  // Another yes button, for a question that isn't a signature.
+  expect(macScript('t', 'x', { defaultButton: 'deny', style: 'dialog' }, 'Allow')).toContain('buttons {"Deny", "Allow"} default button "Deny" cancel button "Deny"')
+  expect(macScript('t', 'x', { defaultButton: 'sign', style: 'dialog' }, 'Allow')).toContain('default button "Allow" cancel button "Deny"')
 })

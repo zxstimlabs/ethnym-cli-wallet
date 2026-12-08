@@ -5,6 +5,7 @@ import { accountPrivateKey } from '../account-key'
 import { WalletError } from '../errors'
 import { report } from '../progress'
 import { agentRequest, ensureAgent, unwrap } from './client'
+import { CONFIRM_TIMEOUT_SECONDS } from './confirm'
 import type { AgentKey } from './protocol'
 
 export type UnlockOptions = {
@@ -23,7 +24,6 @@ export async function unlockInAgent(wallet: Wallet, password: string, { lifetime
   const label = walletLabel(wallet)
   const privateKey = await accountPrivateKey(wallet, password)
   await ensureAgent()
-  report('Handing the key to the ethnym agent…')
   // The agent was just started, or found running: telling the person to
   // unlock would ask for what they just did.
   const stopped = () =>
@@ -31,7 +31,20 @@ export async function unlockInAgent(wallet: Wallet, password: string, { lifetime
       retryable: true,
       hint: '`ethnym agent status` shows whether an agent runs and what it holds. Unlocking again starts a new one.',
     })
-  unwrap(await agentRequest({ type: 'add', address: getAddress(wallet.address), label, privateKey, lifetimeSeconds, confirm }), stopped)
+  const held = unwrap(await agentRequest({ type: 'status' }), stopped).keys?.find((k) => k.address.toLowerCase() === wallet.address.toLowerCase())
+  // The agent asks at the desktop before an unlock stops it asking before each signature.
+  report(
+    held?.confirm && !confirm
+      ? `Asking at the desktop first: ${label} asks before each signature, and this unlock would stop that…`
+      : 'Handing the key to the ethnym agent…',
+  )
+  unwrap(
+    await agentRequest(
+      { type: 'add', address: getAddress(wallet.address), label, privateKey, lifetimeSeconds, confirm },
+      { timeoutMs: (CONFIRM_TIMEOUT_SECONDS + 30) * 1000 },
+    ),
+    stopped,
+  )
   const status = unwrap(await agentRequest({ type: 'status' }), stopped)
   const key = status.keys?.find((k) => k.address.toLowerCase() === wallet.address.toLowerCase())
   if (!key) throw new WalletError('AGENT_UNAVAILABLE', `The agent dropped ${label}'s key`, { retryable: true })
