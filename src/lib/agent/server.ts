@@ -4,6 +4,7 @@ import { type Address, bytesToHex, getAddress, hexToBytes, parseTransaction, ser
 import { privateKeyToAccount } from 'viem/accounts'
 import { addLog } from '../logs'
 import { WalletError } from '../errors'
+import { type ConfirmPrefs, confirmPrefs } from '../settings-store'
 import { agentRequest } from './client'
 import { type ConfirmAnswer, CONFIRM_TIMEOUT_SECONDS, confirmOnDesktop } from './confirm'
 import { safeTxFromJson, safeTxTypedData } from '../safe/safe-tx'
@@ -13,12 +14,21 @@ import { withClearSigning } from '../clear-signing'
 import { approvalProblems, describeAuthorization, describeBatchToSign, describeSafeTx, describeTransaction } from './describe'
 import { type AgentKey, type AgentRequest, type AgentResponse, agentSocketPath, secureSocketDir, validLifetime } from './protocol'
 
-type HeldKey = AgentKey & { key: Uint8Array; timer?: ReturnType<typeof setTimeout> }
+type HeldKey = AgentKey & {
+  key: Uint8Array
+  timer?: ReturnType<typeof setTimeout>
+  /**
+   * How to ask (`ethnym settings confirm`), as set when the key was unlocked.
+   * Fixed then, so changing the setting while it's unlocked (an MCP client
+   * can) doesn't change how this key's signatures are approved.
+   */
+  prefs: ConfirmPrefs
+}
 
 export type AgentOptions = {
   socketPath?: string
-  /** Shows a confirmation; tests replace the desktop dialog. */
-  confirm?: (title: string, lines: string[]) => Promise<ConfirmAnswer>
+  /** Shows a confirmation, the way `prefs` says; tests replace the desktop dialog. */
+  confirm?: (title: string, lines: string[], prefs: ConfirmPrefs) => Promise<ConfirmAnswer>
   /** Called when the last key is gone and the agent stops. */
   onIdle?: () => void
   /** How long a fresh agent waits for its first key before stopping. */
@@ -77,6 +87,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
           key.fill(0)
           return { ok: false, code: 'INVALID_SECRET', message: "The key doesn't match the address" }
         }
+        const prefs = await confirmPrefs()
         forget(address, { replacing: true })
         const held: HeldKey = {
           address,
@@ -84,6 +95,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
           expiresAt: request.lifetimeSeconds !== null ? Date.now() + request.lifetimeSeconds * 1000 : null,
           confirm: request.confirm,
           key,
+          prefs,
         }
         if (request.lifetimeSeconds !== null) {
           held.timer = setTimeout(() => {
@@ -206,7 +218,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
 
   /** Asks at the desktop, one dialog at a time. Undefined when approved; otherwise the refusal to send back. */
   async function askAtDesktop(held: HeldKey, title: string, lines: string[]): Promise<AgentResponse | undefined> {
-    const approved = confirmQueue.then(() => confirm(title, lines))
+    const approved = confirmQueue.then(() => confirm(title, lines, held.prefs))
     confirmQueue = approved.catch(() => undefined)
     let answer: ConfirmAnswer
     try {

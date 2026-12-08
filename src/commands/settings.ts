@@ -21,7 +21,7 @@ import {
 import { setGasStation } from '../lib/gas-station'
 import { rpcCommands } from './rpc'
 import { gasStationSummary, gasStationText, settingsOutput, settingsText, showSettings } from './settings-show'
-import { clockTime, count, reviewersText } from '../lib/explain'
+import { clockTime, CONFIRM_SETTINGS_LATER, count, reviewersText } from '../lib/explain'
 import { explained, said } from './explain'
 import { resolveWallet } from '../lib/wallets'
 
@@ -97,7 +97,7 @@ export function registerSettingsCommands(cli: Cli.Cli) {
       const style = { dialog: 'a compact dialog', alert: 'a bigger alert, with a red badge', touchid: "Touch ID (a finger, an Apple Watch or the Mac's password)" }[prefs.style]
       return said(
         { default: prefs.defaultButton, style: prefs.style, preview },
-        `When a wallet is unlocked with --confirm, the ethnym agent asks with ${style} before each signature, and enter presses ${prefs.defaultButton === 'deny' ? 'Deny, so a stray keypress never approves' : 'Sign'}.${preview ? `\nThe preview: ${preview}` : ''}`,
+        `When a wallet is unlocked with --confirm, the ethnym agent asks with ${style} before each signature, and enter presses ${prefs.defaultButton === 'deny' ? 'Deny, so a stray keypress never approves' : 'Sign'}.${options.default || options.style ? ` ${CONFIRM_SETTINGS_LATER}` : ''}${preview ? `\nThe preview: ${preview}` : ''}`,
       )
     }),
   })

@@ -22,7 +22,7 @@ import { touchIdStatus } from '../../lib/touchid'
 import { linkTouchId, listTouchIdLinks, unlinkTouchId } from '../../lib/touchid-link'
 import { BLANK_FOR_TOUCH_ID, errorText, knownPassword, passwordFor, type Status, toneColor, track } from '../util'
 import { WHILE_WAITING } from '../components/OutcomeText'
-import { agentSigned, outcome, unlockedText } from '../../lib/explain'
+import { agentSigned, CONFIRM_SETTINGS_LATER, outcome, unlockedText } from '../../lib/explain'
 import { useKeys } from '../keys'
 
 /** The default chain, and offline mode. */
@@ -353,10 +353,10 @@ export function UnlockPanel() {
 
   useKeys(
     (input) => {
-      if (input === 'd' && prefs) return act('Saving…', async () => (await setConfirmPrefs({ defaultButton: prefs.defaultButton === 'deny' ? 'sign' : 'deny' }), 'Saved'))
+      if (input === 'd' && prefs) return act('Saving…', async () => (await setConfirmPrefs({ defaultButton: prefs.defaultButton === 'deny' ? 'sign' : 'deny' }), `Saved. ${CONFIRM_SETTINGS_LATER}`))
       if (input === 's' && prefs) {
         const style = STYLES[(STYLES.indexOf(prefs.style) + 1) % STYLES.length]!
-        return act('Saving…', async () => (await setConfirmPrefs({ style }), style === 'touchid' ? 'Saved: Touch ID approves each signature' : 'Saved'))
+        return act('Saving…', async () => (await setConfirmPrefs({ style }), `${style === 'touchid' ? 'Saved: Touch ID approves each signature.' : 'Saved.'} ${CONFIRM_SETTINGS_LATER}`))
       }
       if (input === 'p') return act('Showing the dialog on your desktop…', async () => ANSWER_TEXT[await previewConfirmDialog()])
       if (input === 'l') return act('Locking everything…', async () => (await agentRequest({ type: 'remove-all' }), 'Locked everything: signing asks for a password again, or Touch ID or the ssh-agent where a wallet is linked to one. The agent stops, as it holds nothing.'))

@@ -179,6 +179,9 @@ export function unlockedText(label: string, key: { address: string; expiresAt: n
   ].join('\n')
 }
 
+/** After `settings confirm` changes: the agent fixes how to ask when a wallet is unlocked. */
+export const CONFIRM_SETTINGS_LATER = 'Wallets unlocked already keep asking the way they did when they were unlocked: lock and unlock one to use this.'
+
 /** Whose reviews of clear-signing descriptions count (settings-store.ts), in a sentence. */
 export function reviewersText(reviewers: readonly Attester[]): string {
   if (!reviewers.length) return 'Clear signing trusts no reviewers: every description from the registry shows as unreviewed.'

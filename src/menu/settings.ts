@@ -41,7 +41,7 @@ import { loadWallets, normalizeSecret, readKeystoreFile, withWalletErrors } from
 import { VERSION } from '../version'
 import type { Wallet } from '@/types/wallet'
 import type { MenuState } from '.'
-import { agentSigned, outcome, reviewersText, unlockedText } from '../lib/explain'
+import { agentSigned, CONFIRM_SETTINGS_LATER, outcome, reviewersText, unlockedText } from '../lib/explain'
 import { ask, askFile, askSecret, choose, newPassword, p, run, showPrivately, WHILE_WAITING, walletPassword, yes } from './kit'
 
 export async function backupMenu() {
@@ -174,7 +174,7 @@ export async function settingsMenu(state: MenuState) {
             { value: 'sign', label: 'Sign', hint: 'enter approves; esc still denies' },
           ], current.defaultButton)
     await setConfirmPrefs({ defaultButton, style })
-    p.log.success(style === 'touchid' ? 'Saved: Touch ID approves each signature.' : `Saved: enter = ${defaultButton === 'sign' ? 'Sign' : 'Deny'}, ${style} style.`)
+    p.log.success(`${style === 'touchid' ? 'Saved: Touch ID approves each signature.' : `Saved: enter = ${defaultButton === 'sign' ? 'Sign' : 'Deny'}, ${style} style.`} ${CONFIRM_SETTINGS_LATER}`)
     if (await yes('Show a preview? Nothing is signed.', true)) {
       p.log.info(ANSWER_TEXT[await run('Showing the dialog on your desktop…', () => previewConfirmDialog(), () => 'Dialog closed')])
     }

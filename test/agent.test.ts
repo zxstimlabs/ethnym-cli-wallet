@@ -9,6 +9,7 @@ import { isPrivateFolder, parseDuration } from '../src/lib/agent/protocol'
 import { serveAgent } from '../src/lib/agent/server'
 import { unlockInAgent } from '../src/lib/agent/unlock'
 import { envWithoutSecrets } from '../src/lib/password'
+import { type ConfirmPrefs, setConfirmPrefs } from '../src/lib/settings-store'
 import { walletSigner } from '../src/lib/signer'
 import { importSecretWallet, resolveWallet } from '../src/lib/wallets'
 import { ANVIL, ANVIL_KEY_1, ANVIL_PHRASE, errorCode, useTempHome, VITALIK } from './helpers'
@@ -162,6 +163,34 @@ describe.skipIf(process.platform === 'win32')('ethnym agent', () => {
       expect(unwrap(await ask(sign)).signed).toStartWith('0x02')
       expect(asked[0]).toContain('Send 0.5 ETH')
       expect(asked[0]).toContain(`To: ${VITALIK}`)
+      unwrap(await ask({ type: 'remove-all' }))
+    } finally {
+      dir.done()
+    }
+  })
+
+  test('asks the way the settings said when the wallet was unlocked, not as changed since', async () => {
+    const dir = socketDir()
+    const asked: ConfirmPrefs[] = []
+    await setConfirmPrefs({ defaultButton: 'deny', style: 'dialog' })
+    await serveAgent({
+      socketPath: dir.path,
+      confirm: async (_title, _lines, prefs) => {
+        asked.push(prefs)
+        return 'sign'
+      },
+    })
+    const ask = (request: Parameters<typeof agentRequest>[0]) => agentRequest(request, { socketPath: dir.path })
+    try {
+      unwrap(await ask({ type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: null, confirm: true }))
+      // Changed while it's unlocked, as an MCP client could.
+      await setConfirmPrefs({ defaultButton: 'sign', style: 'alert' })
+      unwrap(await ask({ type: 'sign-transaction', address: ANVIL[1], transaction: serializeTransaction(TX) }))
+      expect(asked).toEqual([{ defaultButton: 'deny', style: 'dialog' }])
+      // Unlocked again, it takes the setting as it is now.
+      unwrap(await ask({ type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds: null, confirm: true }))
+      unwrap(await ask({ type: 'sign-transaction', address: ANVIL[1], transaction: serializeTransaction(TX) }))
+      expect(asked[1]).toEqual({ defaultButton: 'sign', style: 'alert' })
       unwrap(await ask({ type: 'remove-all' }))
     } finally {
       dir.done()
