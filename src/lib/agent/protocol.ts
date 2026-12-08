@@ -124,7 +124,11 @@ export async function secureSocketDir(socketPath: string): Promise<void> {
   }
 }
 
-/** Parses "30s", "15m", "1h", "1h30m", "2d". "0" means until `ethnym lock`. */
+/**
+ * Parses "30s", "15m", "1h", "1h30m", "2d". Only "0" and "forever" mean until
+ * `ethnym lock`: a zero with a unit ("0s") is refused, so a typo can't unlock
+ * a wallet for good.
+ */
 export function parseDuration(input: string): number | null {
   const text = input.trim().toLowerCase()
   if (text === '0' || text === 'forever') return null
@@ -133,5 +137,14 @@ export function parseDuration(input: string): number | null {
     throw new WalletError('INVALID_INPUT', `"${input}" isn't a duration: write it like 30m, 1h or 1h30m`)
   }
   const unit = { s: 1, m: 60, h: 3600, d: 86400 } as const
-  return parts.reduce((sum, [, n, u]) => sum + Number(n) * unit[u as keyof typeof unit], 0)
+  const seconds = parts.reduce((sum, [, n, u]) => sum + Number(n) * unit[u as keyof typeof unit], 0)
+  if (seconds === 0) {
+    throw new WalletError('INVALID_INPUT', `"${input}" is no time at all: write a duration like 30m or 1h, or 0 to stay unlocked until \`ethnym lock\``)
+  }
+  return seconds
+}
+
+/** A lifetime from another process is null (until locked) or a whole number of seconds above zero. */
+export function validLifetime(seconds: unknown): seconds is number | null {
+  return seconds === null || (typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0)
 }

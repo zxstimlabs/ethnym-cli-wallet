@@ -90,6 +90,22 @@ describe.skipIf(process.platform === 'win32')('ethnym agent', () => {
     }
   })
 
+  test('refuses a lifetime of zero, or one that is not a whole number of seconds', async () => {
+    const dir = socketDir()
+    await serveAgent({ socketPath: dir.path, firstKeyTimeoutMs: 200 })
+    try {
+      for (const lifetimeSeconds of [0, -5, 1.5]) {
+        const reply = await agentRequest(
+          { type: 'add', address: ANVIL[1], label: 'Key', privateKey: ANVIL_KEY_1, lifetimeSeconds, confirm: false },
+          { socketPath: dir.path },
+        )
+        expect(reply).toMatchObject({ ok: false, code: 'INVALID_INPUT' })
+      }
+    } finally {
+      dir.done()
+    }
+  })
+
   test('with confirm, asks before signing and describes the transaction itself', async () => {
     const dir = socketDir()
     const asked: string[][] = []
@@ -173,7 +189,14 @@ test('parses durations', () => {
   expect(parseDuration('1h30m')).toBe(5400)
   expect(parseDuration('45s')).toBe(45)
   expect(parseDuration('0')).toBeNull()
+  expect(parseDuration('forever')).toBeNull()
   expect(() => parseDuration('soon')).toThrow(/duration/)
+})
+
+test('a zero with a unit is refused, not read as "until locked"', () => {
+  for (const zero of ['0s', '0m', '0h0m', '00d']) {
+    expect(() => parseDuration(zero)).toThrow('is no time at all')
+  }
 })
 
 test('the confirmation dialog: deny or sign by default, as a dialog or an alert', async () => {

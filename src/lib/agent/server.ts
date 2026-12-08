@@ -11,7 +11,7 @@ import { batchFromJson, batchProblems, signBatchWith } from '../batch'
 import { authorizationProblems, delegationProblems, signAuthorizationWith, signDelegationWith, unsignedDelegation } from '../delegates'
 import { withClearSigning } from '../clear-signing'
 import { approvalProblems, describeAuthorization, describeBatchToSign, describeSafeTx, describeTransaction } from './describe'
-import { type AgentKey, type AgentRequest, type AgentResponse, agentSocketPath, secureSocketDir } from './protocol'
+import { type AgentKey, type AgentRequest, type AgentResponse, agentSocketPath, secureSocketDir, validLifetime } from './protocol'
 
 type HeldKey = AgentKey & { key: Uint8Array; timer?: ReturnType<typeof setTimeout> }
 
@@ -67,6 +67,10 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
       case 'status':
         return { ok: true, pid: process.pid, keys: [...keys.values()].map((k) => ({ address: k.address, label: k.label, expiresAt: k.expiresAt, confirm: k.confirm })) }
       case 'add': {
+        // Null means until locked; a zero (or anything else) must never be read as that.
+        if (!validLifetime(request.lifetimeSeconds)) {
+          return { ok: false, code: 'INVALID_INPUT', message: 'The lifetime must be null (until locked) or a whole number of seconds above zero' }
+        }
         const key = hexToBytes(request.privateKey)
         const address = getAddress(request.address)
         if (privateKeyToAccount(bytesToHex(key)).address !== address) {
@@ -77,11 +81,11 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         const held: HeldKey = {
           address,
           label: request.label,
-          expiresAt: request.lifetimeSeconds ? Date.now() + request.lifetimeSeconds * 1000 : null,
+          expiresAt: request.lifetimeSeconds !== null ? Date.now() + request.lifetimeSeconds * 1000 : null,
           confirm: request.confirm,
           key,
         }
-        if (request.lifetimeSeconds) {
+        if (request.lifetimeSeconds !== null) {
           held.timer = setTimeout(() => {
             void logLock(held, 'The unlock expired: locked')
             forget(address)
@@ -91,7 +95,7 @@ export async function serveAgent(options: AgentOptions = {}): Promise<Server> {
         clearTimeout(firstKeyTimer)
         await addLog({
           action: 'agent.unlock',
-          text: `Unlocked ${held.label} for agents, ${request.lifetimeSeconds ? `for ${lifetimeText(request.lifetimeSeconds)}` : 'until locked'}${held.confirm ? ', asking at the desktop before each signature' : ''}: ${address}`,
+          text: `Unlocked ${held.label} for agents, ${request.lifetimeSeconds !== null ? `for ${lifetimeText(request.lifetimeSeconds)}` : 'until locked'}${held.confirm ? ', asking at the desktop before each signature' : ''}: ${address}`,
           wallets: [address],
           via: 'agent',
         })
