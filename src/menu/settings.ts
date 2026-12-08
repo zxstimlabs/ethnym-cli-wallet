@@ -1,6 +1,6 @@
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { decryptSecret, importWallet, secretToString } from '@/lib/ethnym-wallet'
+import { decryptSecret, secretToString } from '@/lib/ethnym-wallet'
 import { isPasskeyWallet, walletLabel } from '@/lib/wallet-meta'
 import { agentRequest } from '../lib/agent/client'
 import { type BackupCounts, backupFileName, createBackup, createPlainBackup, isPlainBackup, openBackup, openPlainBackup, restoreBackup } from '../lib/backup'
@@ -37,7 +37,7 @@ import { touchIdStatus } from '../lib/touchid'
 import { hasTouchIdLink, linkTouchId, listTouchIdLinks, unlinkTouchId } from '../lib/touchid-link'
 import { applyUpdate, availableUpdate, checkForUpdate, NPM_UPDATE } from '../lib/update'
 import { gasStationAddress, loadGasStation, setGasStation } from '../lib/gas-station'
-import { loadWallets, normalizeSecret, readKeystoreFile, withWalletErrors } from '../lib/wallets'
+import { encryptKeystore, loadWallets, normalizeSecret, readKeystoreFile, withWalletErrors } from '../lib/wallets'
 import { VERSION } from '../version'
 import type { Wallet } from '@/types/wallet'
 import type { MenuState } from '.'
@@ -90,8 +90,7 @@ export async function backupMenu() {
     const password = await newPassword('the keystore')
     const file = resolve(`${name.replace(/ /g, '-')}-DO_NOT_DELETE.json`)
     await run('Encrypting it with your password…', async () => {
-      await reportBeforeBlocking('Encrypting it with your password…')
-      const record = withWalletErrors(() => importWallet(secret.secret, password, name))
+      const record = await encryptKeystore(secret.secret, password, name)
       await writeFile(file, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
       return record
     }, (r) => `Wrote ${file} for ${r.address}. Nothing was saved as a wallet.`)

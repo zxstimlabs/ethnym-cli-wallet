@@ -8,6 +8,7 @@ import { type SafeTx, safeTxToJson } from './safe/safe-tx'
 import { type Batch, batchToJson, signBatchWith } from './batch'
 import { signAuthorizationWith, signDelegationWith } from './delegates'
 import { WalletError } from './errors'
+import { strengthenKeystore } from './keystore-kdf'
 import { NOT_INTERACTIVE_HINT, type PasswordSource, readPassword } from './password'
 import { report, reportBeforeBlocking } from './progress'
 import { confirmPrefs } from './settings-store'
@@ -76,6 +77,8 @@ export async function walletSigner(wallet: Wallet, options: SignerOptions = {}):
   const password = !needsPassword(wallet) ? '' : (options.password ?? (await readPassword(options, walletLabel(wallet), wallet)))
   if (needsPassword(wallet)) await reportBeforeBlocking(`Decrypting ${walletLabel(wallet)}'s keystore…`)
   const account = (await withWalletErrors(() => unlockWallet(wallet, password, options.passphrase ?? ''))) as LocalAccount
+  // The password opened it: an older keystore is re-encrypted more strongly, once.
+  await strengthenKeystore(wallet, password)
   return Object.assign(account, {
     via: 'password' as const,
     signDelegation: (transaction: TransactionSerializableEIP1559, contract: Address) => signDelegationWith(account, transaction, contract),

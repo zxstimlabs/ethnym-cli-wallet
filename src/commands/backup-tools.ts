@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Cli, z } from 'incur'
-import { decryptSecret, importWallet, secretToString } from '@/lib/ethnym-wallet'
+import { decryptSecret, secretToString } from '@/lib/ethnym-wallet'
 import { type ShareLabel, extractShares, shareFileName, shareText, shareTitle } from '@/lib/shamir-share-text'
 import { createShamirBackup, openShamirWallet, shamirWalletAccount } from '@/lib/shamir-wallet'
 import { forgetSessionSecrets } from '@/lib/session-secrets'
@@ -12,7 +12,7 @@ import { readNewPassword, readPassword } from '../lib/password'
 import { report } from '../lib/progress'
 import { canPrompt, promptSecret } from '../lib/prompt'
 import { describeScheme, parseScheme, toSlip39 } from '../lib/shamir-scheme'
-import { normalizeSecret, readKeystoreFile, withWalletErrors } from '../lib/wallets'
+import { encryptKeystore, normalizeSecret, readKeystoreFile, withWalletErrors } from '../lib/wallets'
 import { columns } from '../lib/explain'
 import { explained, said } from './explain'
 import { passwordFileOption } from './shared'
@@ -42,7 +42,7 @@ keystore.command('encrypt', {
       }),
     )
     const password = await readNewPassword(options, 'the keystore')
-    const record = withWalletErrors(() => importWallet(secret.secret, password, options.name))
+    const record = await encryptKeystore(secret.secret, password, options.name)
     if (!options.out) {
       return said<unknown>(record, {
         text: `${JSON.stringify(record, null, 2)}\n\nAbove is the keystore for ${record.address}, encrypted with the password you chose. Nothing was saved as a wallet.`,

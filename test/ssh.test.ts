@@ -3,10 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import { ed25519 } from '@noble/curves/ed25519'
+import { accountPrivateKey } from '../src/lib/account-key'
 import { WalletError } from '../src/lib/errors'
+import { encryptSecretPhrase } from '../src/lib/ethnym-wallet'
+import { weakKdf } from '../src/lib/keystore-kdf'
 import { readPassword } from '../src/lib/password'
 import { listSshIdentities } from '../src/lib/ssh-agent'
 import { linkSshKey, listSshLinks, passwordFromSshAgent, pickSshKey, unlinkSshKey } from '../src/lib/ssh-link'
+import { insertWallets } from '../src/lib/wallet-table'
 import { addAccount, importSecretWallet, resolveWallet } from '../src/lib/wallets'
 import { ANVIL_PHRASE, useTempHome } from './helpers'
 
@@ -116,6 +120,17 @@ describe('ssh-agent unlock', () => {
 
     expect(await unlinkSshKey(wallet)).toBe(true)
     expect(await passwordFromSshAgent(wallet)).toBeUndefined()
+  })
+
+  test('a keystore re-encrypted with scrypt keeps its link, for the saved record and a copy held from before', async () => {
+    const old = encryptSecretPhrase(ANVIL_PHRASE, 'pw', 'Old')
+    insertWallets([old])
+    await linkSshKey(old, 'pw', await pickSshKey())
+    await accountPrivateKey(old, 'pw')
+    const { wallet } = await resolveWallet(old.address)
+    expect(weakKdf(wallet)).toBe(false)
+    expect(await passwordFromSshAgent(wallet)).toBe('pw')
+    expect(await passwordFromSshAgent(old)).toBe('pw')
   })
 
   test('a link to a key that changes signatures is refused', async () => {

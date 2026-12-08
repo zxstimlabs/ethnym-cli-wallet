@@ -39,9 +39,14 @@ export type TouchIdLink = {
   allowMacPassword: boolean
   salt: string
   iv: string
-  /** The password, AES-256-GCM. */
+  /** The password, AES-256-GCM, bound to `boundTo` (or `keystore`) as its associated data. */
   data: string
   createdAt: string
+  /**
+   * The keystore id the password was encrypted with, when the keystore has
+   * been re-encrypted since (keystore-kdf.ts) and `keystore` is its new id.
+   */
+  boundTo?: string
 }
 
 export type TouchIdLinkSummary = Pick<TouchIdLink, 'label' | 'address' | 'allowMacPassword' | 'createdAt'>
@@ -166,7 +171,7 @@ export async function passwordFromTouchId(wallet: Wallet, purpose?: string): Pro
   const secret = await touchIdAgree(fromBase64(link.key), fromBase64(link.peer), { allowPassword: link.allowMacPassword, reason: purpose ?? `unlock ${label}` })
   try {
     const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromBase64(link.iv), additionalData: new TextEncoder().encode(link.keystore) },
+      { name: 'AES-GCM', iv: fromBase64(link.iv), additionalData: new TextEncoder().encode(link.boundTo ?? link.keystore) },
       await wrappingKey(secret, fromBase64(link.salt)),
       fromBase64(link.data),
     )

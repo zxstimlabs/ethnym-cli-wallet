@@ -46,7 +46,6 @@ export const CAST_BUDGET: Readonly<Record<string, number>> = {
   'src/lib/shamir-wallet.ts': 1,
   'src/lib/signer.ts': 8,
   'src/lib/slip39.ts': 1,
-  'src/lib/ssh-link.ts': 1,
   'src/lib/store.ts': 8,
   'src/lib/touchid-helper.ts': 1,
   'src/lib/touchid-link.ts': 1,

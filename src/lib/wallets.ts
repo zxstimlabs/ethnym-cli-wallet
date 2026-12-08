@@ -40,6 +40,7 @@ import { addLog } from './logs'
 import { WalletError } from './errors'
 import { reportBeforeBlocking } from './progress'
 import { readDoc, transact, writeDoc } from './store'
+import { strengthenKeystore, strongerKeystore, weakKdf } from './keystore-kdf'
 import { addNewWallets, allWallets, findWalletRecord, insertWallets, removeWalletRecord, rewriteWallets, savedAddresses, walletCount, walletsWithAddress, walletsWithId } from './wallet-table'
 
 // Saved wallets: the web wallet's "wallets" list, as rows of the wallets table (wallet-table.ts).
@@ -215,9 +216,9 @@ export async function createPasswordWallet({ kind, name, password, dice, vanityK
   requireName(name)
   await reportBeforeBlocking('Encrypting the new wallet with your password…')
   const record = withWalletErrors(() => {
-    if (vanityKey) return encryptPrivateKey(vanityKey, password, name)
-    if (dice) return createWalletFromDice(kind, dice.die, dice.rolls, password, name)
-    return createWallet(kind, password, name)
+    const made = vanityKey ? encryptPrivateKey(vanityKey, password, name) : dice ? createWalletFromDice(kind, dice.die, dice.rolls, password, name) : createWallet(kind, password, name)
+    // Saved with scrypt, not the shared file's PBKDF2 (keystore-kdf.ts).
+    return strongerKeystore(made, password)
   })
   const added = await addRecord(record)
   const how = vanityKey ? 'a vanity private key' : kind === 'private-key' ? 'a new private key' : `a new ${kind.replace('-words', '-word')} secret phrase`
@@ -248,11 +249,21 @@ export function normalizeSecret(input: string): { type: 'private-key'; secret: H
   return { type: 'secret-phrase', secret: phrase }
 }
 
+/**
+ * A secret phrase or private key as a wallet record, encrypted with scrypt
+ * (keystore-kdf.ts), not saved: for a file (`ethnym keystore encrypt`), or
+ * for importSecretWallet to save.
+ */
+export async function encryptKeystore(secret: string, password: string, name: string): Promise<WalletKeystore> {
+  const normalized = normalizeSecret(secret)
+  await reportBeforeBlocking('Encrypting it with your password…')
+  return withWalletErrors(() => strongerKeystore(importWallet(normalized.secret, password, name), password))
+}
+
 export async function importSecretWallet({ secret, name, password }: { secret: string; name: string; password: string }) {
   requireName(name)
   const normalized = normalizeSecret(secret)
-  await reportBeforeBlocking('Encrypting it with your password…')
-  const record = withWalletErrors(() => importWallet(normalized.secret, password, name))
+  const record = await encryptKeystore(normalized.secret, password, name)
   const added = await addRecord(record)
   await addLog({ action: 'wallet.import', text: `Imported the wallet ${added.label} from a ${normalized.type === 'private-key' ? 'private key' : 'secret phrase'}: ${added.address}`, wallets: [record] })
   return added
@@ -324,7 +335,11 @@ async function toWalletRecord(
     throw new WalletError('INVALID_INPUT', "The keystore's address doesn't match its key")
   }
   const meta = secret.type === 'private-key' ? privateKeyMeta() : secretPhraseMeta()
-  return { ...keystore, meta, name, address: getAddress(address) }
+  const record: WalletKeystore = { ...keystore, meta, name, address: getAddress(address) }
+  // Another wallet's keystore brings its own protection: saved with scrypt when that's weaker (keystore-kdf.ts).
+  if (!weakKdf(record)) return record
+  await reportBeforeBlocking('Re-encrypting it with stronger protection (scrypt)…')
+  return withWalletErrors(() => strongerKeystore(record, typed))
 }
 
 // A keystore file to decrypt: a v3 keystore, or a wallet record (which adds its
@@ -425,6 +440,8 @@ export async function addAccount(wallet: Wallet, password: string): Promise<Wall
     insertWallets([added])
     setActive(added)
   })
+  // It shares the wallet's keystore: an older one is re-encrypted more strongly, for every account.
+  await strengthenKeystore(added, password)
   await addLog({ action: 'wallet.add-account', text: `Added the account ${walletLabel(added)}: ${added.address}`, wallets: [added] })
   return summarize(added, added)
 }

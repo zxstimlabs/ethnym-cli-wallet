@@ -6,6 +6,7 @@ import { sessionPassphrase, shamirAccount } from '@/lib/session-secrets'
 import { DEFAULT_DERIVATION_PATH, hasPassphrase, isPasskeyWallet, isShamirWallet, walletPath } from '@/lib/wallet-meta'
 import type { Wallet } from '@/types/wallet'
 import { WalletError } from './errors'
+import { strengthenKeystore } from './keystore-kdf'
 import { revealPasskeyWalletSecret } from './passkey-wallet'
 import { reportBeforeBlocking } from './progress'
 import { withWalletErrors } from './wallets'
@@ -44,5 +45,7 @@ export async function accountPrivateKey(wallet: Wallet, password: string, passph
   if (privateKeyToAccount(key).address.toLowerCase() !== wallet.address.toLowerCase()) {
     throw new WalletError('INVALID_SECRET', hasPassphrase(wallet) ? 'That passphrase opens a different wallet' : "This wallet's secret doesn't match its address")
   }
+  // The password opened it: an older keystore is re-encrypted more strongly, once.
+  await strengthenKeystore(wallet, password)
   return key
 }

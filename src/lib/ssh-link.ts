@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto'
 import { fromBase64, toBase64 } from '@/lib/crypto'
 import { checkWalletAccess } from '@/lib/ethnym-wallet'
 import { isPasskeyWallet, isShamirWallet, walletLabel } from '@/lib/wallet-meta'
-import type { Wallet, WalletKeystore } from '@/types/wallet'
+import type { Wallet } from '@/types/wallet'
+import { ciphertextId, hasKeystore, savedKeystore } from './keystore-kdf'
 import { addLog } from './logs'
 import { WalletError } from './errors'
 import { report, reportBeforeBlocking } from './progress'
@@ -39,13 +39,14 @@ export type SshLink = {
 
 export type SshLinkSummary = Pick<SshLink, 'label' | 'address' | 'createdAt'> & { key: SshLink['key'] }
 
-/** Identifies a wallet's keystore, shared by all of its accounts. */
+/**
+ * Identifies a wallet's keystore, shared by all of its accounts: the keystore
+ * saved now, so a copy held from before it was re-encrypted (keystore-kdf.ts)
+ * still finds its links.
+ */
 export function keystoreId(wallet: Wallet): string {
-  const ciphertext = (wallet as Partial<WalletKeystore>).crypto?.ciphertext
-  if (!ciphertext || isPasskeyWallet(wallet) || isShamirWallet(wallet)) {
-    throw new WalletError('INVALID_INPUT', `${walletLabel(wallet)} has no password to link`)
-  }
-  return createHash('sha256').update(ciphertext).digest('hex')
+  if (!hasKeystore(wallet)) throw new WalletError('INVALID_INPUT', `${walletLabel(wallet)} has no password to link`)
+  return ciphertextId(savedKeystore(wallet).crypto.ciphertext)
 }
 
 async function loadLinks(): Promise<SshLink[]> {

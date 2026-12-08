@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import cli from '../src/cli'
 import { confirmWithTouchId, touchIdReason } from '../src/lib/agent/confirm'
+import { accountPrivateKey } from '../src/lib/account-key'
+import { encryptSecretPhrase } from '../src/lib/ethnym-wallet'
+import { weakKdf } from '../src/lib/keystore-kdf'
 import { readPassword } from '../src/lib/password'
 import { unlockPurpose } from '../src/lib/agent/unlock'
 import { setConfirmPrefs } from '../src/lib/settings-store'
@@ -10,6 +13,7 @@ import { signsWithoutPassword } from '../src/lib/signer'
 import { readStore } from '../src/lib/store'
 import { setTouchIdBackend, TOUCHID_RESULT as R, type TouchIdBackend, touchIdAgree, touchIdApprove, touchIdStatus } from '../src/lib/touchid'
 import { hasTouchIdLink, linkTouchId, listTouchIdLinks, passwordFromTouchId, unlinkTouchId } from '../src/lib/touchid-link'
+import { insertWallets } from '../src/lib/wallet-table'
 import { addAccount, importSecretWallet, resolveWallet } from '../src/lib/wallets'
 import { ANVIL_PHRASE, useTempHome } from './helpers'
 import { anyString, stringContaining } from './matchers'
@@ -129,6 +133,21 @@ describe('Touch ID links', () => {
     expect(await unlinkTouchId(wallet)).toBe(true)
     expect(await passwordFromTouchId(wallet)).toBeUndefined()
     expect(await signsWithoutPassword(wallet)).toBe(false)
+  })
+
+  test('a keystore re-encrypted with scrypt keeps its link, for the saved record and a copy held from before', async () => {
+    // An older wallet: PBKDF2, linked before the upgrade.
+    const old = encryptSecretPhrase(ANVIL_PHRASE, 'pw', 'Old')
+    insertWallets([old])
+    await linkTouchId(old, 'pw')
+    // A password unlock re-encrypts it, and the link follows.
+    await accountPrivateKey(old, 'pw')
+    const { wallet } = await resolveWallet(old.address)
+    expect(weakKdf(wallet)).toBe(false)
+    expect(await passwordFromTouchId(wallet)).toBe('pw')
+    expect(await passwordFromTouchId(old)).toBe('pw')
+    expect(await unlinkTouchId(old)).toBe(true)
+    expect(await hasTouchIdLink(wallet)).toBe(false)
   })
 
   test('the links hold no password', async () => {

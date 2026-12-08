@@ -2,9 +2,9 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Box, Text } from 'ink'
 import { useState } from 'react'
-import { decryptSecret, importWallet, secretToString } from '@/lib/ethnym-wallet'
+import { decryptSecret, secretToString } from '@/lib/ethnym-wallet'
 import { type BackupCounts, backupFileName, createBackup, createPlainBackup, isPlainBackup, openBackup, openPlainBackup, restoreBackup } from '../../lib/backup'
-import { normalizeSecret, readKeystoreFile, withWalletErrors } from '../../lib/wallets'
+import { encryptKeystore, readKeystoreFile, withWalletErrors } from '../../lib/wallets'
 import { Form, type FormValues } from '../components/Form'
 import { usePanel, useAppState } from '../state'
 import { errorText, paint, track } from '../util'
@@ -72,7 +72,7 @@ export function KeystorePanel() {
       if (v.password !== v.confirm) throw new Error("The passwords don't match")
       setBusy('Encrypting it with your password…')
       await paint()
-      const record = withWalletErrors(() => importWallet(normalizeSecret(v.secret ?? '').secret, v.password ?? '', v.name ?? ''))
+      const record = await encryptKeystore(v.secret ?? '', v.password ?? '', v.name ?? '')
       const file = resolve(`${(v.name ?? '').replace(/ /g, '-')}-DO_NOT_DELETE.json`)
       await writeFile(file, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
       setResult([`Wrote the keystore for ${record.address} to ${file}, encrypted with the password you chose.`, 'Nothing was saved as a wallet: i (import) in Wallets saves it.'])

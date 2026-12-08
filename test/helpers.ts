@@ -2,6 +2,7 @@ import { expect } from 'bun:test'
 import { z } from 'incur'
 import { toHex } from 'viem'
 import { WalletError } from '../src/lib/errors'
+import { setScryptCost } from '../src/lib/keystore-kdf'
 
 /**
  * Parses JSON text, checked against a zod schema, so the result is typed
@@ -93,9 +94,13 @@ export const ANVIL_KEY_0 = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae
 /** The private key of ANVIL[1]. */
 export const ANVIL_KEY_1 = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'
 
+/** The scrypt cost tests' keystores get (setScryptCost): the real one's shape, 256 times cheaper. */
+export const TEST_SCRYPT = { n: 1024, r: 8, p: 1 }
+
 /**
  * Points ethnym at a fresh, empty home folder for each test, so tests never
- * read or write the real ~/.ethnym, with no terminal attached. Call at the top of a test file.
+ * read or write the real ~/.ethnym, with no terminal attached, and makes
+ * keystores with a cheap scrypt cost (TEST_SCRYPT). Call at the top of a test file.
  */
 export function useTempHome() {
   const { beforeAll, afterAll, beforeEach, afterEach } = require('bun:test') as typeof import('bun:test')
@@ -105,13 +110,16 @@ export function useTempHome() {
   let home = ''
   // No terminal on either end, as for an agent: nothing may prompt, even when `bun test` runs in one.
   const tty = { stdin: process.stdin.isTTY, stdout: process.stdout.isTTY }
+  // Keystores with a cheap scrypt cost: at the real one, each wallet a test makes takes a second and a half.
   beforeAll(() => {
     process.stdin.isTTY = false
     process.stdout.isTTY = false
+    setScryptCost(TEST_SCRYPT)
   })
   afterAll(() => {
     process.stdin.isTTY = tty.stdin
     process.stdout.isTTY = tty.stdout
+    setScryptCost(null)
   })
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'ethnym-test-'))
